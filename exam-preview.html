@@ -4783,22 +4783,68 @@ async function ensureAnswerKeyPaperId(examData) {
 
   examData.currentSchoolIndex = idx;
   examData.schoolName = currentSchoolName;
+
+  const key = buildAnswerKeyDoc(examData);
+  const serializedSubjects = JSON.stringify(key.subjects || []);
+  const bytes = new TextEncoder().encode(serializedSubjects).length;
+
+  // Keep normal answer keys in the existing format. Large illustrated
+  // keys are split into documents below Firestore's 1 MiB document limit.
+  if (bytes <= 700000) {
+    await docRef.set({
+      ...key,
+      ownerUid: user.uid,
+      answerKeyChunkIds: []
+    }, { merge: true });
+  } else {
+    const chunkIds = [];
+    const batch = previewDb.batch();
+    for (let start = 0; start < serializedSubjects.length;) {
+      let end = Math.min(start + 200000, serializedSubjects.length);
+      // Do not cut a Unicode surrogate pair across Firestore strings.
+      if (end < serializedSubjects.length &&
+          /[\uD800-\uDBFF]/.test(serializedSubjects.charAt(end - 1))) end--;
+      const part = previewDb.collection('publicAnswerKeys')
+        .doc(docRef.id + '__part_' + chunkIds.length);
+      chunkIds.push(part.id);
+      batch.set(part, {
+        ownerUid: user.uid,
+        answerKeyChunk: serializedSubjects.slice(start, end),
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      start = end;
+    }
+    batch.set(docRef, {
+      ...key,
+      subjects: [],
+      ownerUid: user.uid,
+      answerKeyChunkIds: chunkIds
+    }, { merge: true });
+    await batch.commit();
+  }
+
   examData.answerKeyPaperIds[schoolKey] = docRef.id;
   examData.answerKeyPaperId = docRef.id;
 
-  sessionStorage.setItem('finalExamData', JSON.stringify(examData));
-
-  await docRef.set({
-    ...buildAnswerKeyDoc(examData),
-    ownerUid: user.uid
-  }, { merge: true });
+  // Browser storage is only a convenience: a successfully published QR
+  // must not fail merely because sessionStorage is full or unavailable.
+  try {
+    sessionStorage.setItem('finalExamData', JSON.stringify(examData));
+  } catch (storageError) {
+    console.warn('Answer key published; preview session could not be updated:', storageError);
+  }
 
   return docRef.id;
 }
 async function renderAnswerKeyQR(examData) {
   const qrBox = document.getElementById('answer-key-qr');
   const qrLink = document.getElementById('answer-key-qr-link');
-  if (!qrBox || !qrLink || !window.QRCode) return;
+  if (!qrBox || !qrLink) return;
+  if (!window.QRCode) {
+    qrBox.textContent = 'QR Library Missing';
+    console.error('QR generation failed: QRCode library not loaded');
+    return;
+  }
 
   qrBox.innerHTML = '<div style="font-size:11px;color:#163A63;text-align:center;">Preparing QR...</div>';
 qrLink.removeAttribute('href');
@@ -4839,11 +4885,21 @@ if (rawMsg.includes('admin login required')) {
   msg = 'Login Required';
 } else if (rawMsg.includes('auth script not loaded')) {
   msg = 'Auth Missing';
-} else if (rawMsg.includes('network')) {
+} else if (rawMsg.includes('network') || rawMsg.includes('unavailable')) {
   msg = 'Network Error';
+} else if (/quotaexceeded|quota exceeded|storage.*quota/.test(rawMsg)) {
+  msg = 'Storage Full';
+} else if (/maximum.*size|too large|exceeds.*size|request.*size|resource-exhausted/.test(rawMsg)) {
+  msg = 'Key Too Large';
+} else if (/invalid-argument|unsupported field value|undefined/.test(rawMsg)) {
+  msg = 'Invalid Key Data';
 }
 
+    qrLink.removeAttribute('href');
+    qrLink.removeAttribute('target');
+    qrLink.removeAttribute('data-qr-link');
     qrBox.innerHTML = `<div style="font-size:11px;color:#b00;text-align:center;">${msg}</div>`;
+    qrBox.title = String(e?.message || e || msg);
   }
 }
 function cleanAnswerKeyBlock(str) {
@@ -5167,6 +5223,15 @@ async function renderAnswerKeyPageFromUrl() {
     }
 
     const data = snap.data() || {};
+    if (Array.isArray(data.answerKeyChunkIds) && data.answerKeyChunkIds.length) {
+      const parts = await Promise.all(data.answerKeyChunkIds.map(id =>
+        previewDb.collection('publicAnswerKeys').doc(id).get()
+      ));
+      if (parts.some(part => !part.exists || typeof part.data()?.answerKeyChunk !== 'string')) {
+        throw new Error('Incomplete answer key data');
+      }
+      data.subjects = JSON.parse(parts.map(part => part.data().answerKeyChunk).join(''));
+    }
     const subjects = data.subjects || [];
     const topSubject = subjects.length === 1
       ? (subjects[0]?.subject || '')
