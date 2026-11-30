@@ -12467,8 +12467,11 @@ if (cleanedErrors.length) {
   }
   // English bank records retain their literature lesson as Chapter.
   // Topic, Format and Reading Kind are selection metadata, never chapter aliases.
-  const englishTopicKey = value => key(value).replace(/^grammar\s*(?:[:\-]\s*)?/, '').trim();
-  const englishFormatKey = value => key(value).replace(/^writing\s*(?:[:\-]\s*)?/, '').replace(/\s+writing$/, '').trim();
+  const englishTopicKey = value => {
+    const topic = key(value).replace(/^grammar\s*(?:[:\-]\s*)?/, '').trim();
+    return /^subject\s*verb\s+(?:agreement|concord)\b/.test(topic) ? 'subject verb agreement' : topic;
+  };
+  const englishFormatKey = value => key(value).replace(/^writing\s*(?:[:\-]\s*)?/, '').replace(/\s+writing$/, '').replace(/\bletters\b/g, 'letter').replace(/\bparagraphs\b/g, 'paragraph').trim();
   function modelMatches(value, filter) {
     const needle = key(filter).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return !needle || new RegExp('(?:^|[^a-z0-9])' + needle + '(?:$|[^a-z0-9])', 'i').test(key(value));
@@ -12526,13 +12529,14 @@ if (cleanedErrors.length) {
   // Do not confuse literary titles such as "A Letter to God" with writing topics.
   function englishSyllabusTopics(chapters = [], chapterAreas = {}) {
     const groups = { Grammar: [], Writing: [], Reading: [], Prose: [], Poetry: [], Drama: [], Supplementary: [], Literature: [] };
-    const grammar = /^(?:tense(?:s)?|modal(?:s)?|article(?:s)?|determiner(?:s)?|preposition(?:s)?|conjunction(?:s)?|clause(?:s)?|gap[ -]?fill(?:ing)?|sentence (?:rearrangement|transformation|correction|structure)|subject[ -]?verb agreement|active (?:and|&) passive|passive voice|voice change|voice|direct (?:and|&) indirect|reported speech|narration|editing|omission|error correction|verb forms?|auxiliar(?:y|ies)|parts of speech|nouns?|pronouns?|adjectives?|adverbs?|punctuation|non[ -]?finites?|conditionals?|transformation of sentences?)\b/i;
-    const writing = /^(?:writing skills?|formal letter(?: writing)?|informal letter(?: writing)?|letter writing|letter to (?:the )?editor|application writing|notice(?: writing)?|message(?: writing)?|poster(?: writing)?|classified advertis(?:ement|ing)(?: writing)?|advertis(?:ement|ing)(?: writing)?|speech(?: writing)?|debate(?: writing)?|story writing|diary entry|diary writing|article writing|report writing|paragraph writing|analytical paragraph|descriptive paragraph|email writing|e[ -]?mail writing|invitation(?:s)?(?: and replies)?|reply to invitation|bio[ -]?data(?: writing)?|job application(?: writing)?|essay writing|creative writing|note writing)\b/i;
+    const grammar = /^(?:tense(?:s)?|modal(?:s)?|article(?:s)?|determiner(?:s)?|preposition(?:s)?|conjunction(?:s)?|clause(?:s)?|gap[ -]?fill(?:ing)?|sentence (?:rearrangement|transformation|correction|structure)|subject[ -]?verb (?:agreement|concord)|active (?:and|&) passive|passive voice|voice change|voice|direct (?:and|&) indirect|reported speech|narration|editing|omission|error correction|verb forms?|auxiliar(?:y|ies)|parts of speech|nouns?|pronouns?|adjectives?|adverbs?|punctuation|non[ -]?finites?|conditionals?|transformation of sentences?)\b/i;
+    const writing = /^(?:writing skills?|formal letters?(?: writing)?|informal letters?(?: writing)?|letters? writing|complaint letters?|letters? of complaint|letters? to (?:the )?editor|application writing|notice(?: writing)?|message(?: writing)?|poster(?: writing)?|classified advertis(?:ement|ing)(?: writing)?|advertis(?:ement|ing)(?: writing)?|speech(?: writing)?|debate(?: writing)?|story writing|diary entry|diary writing|article writing|report writing|paragraph writing|analytical paragraphs?|descriptive paragraphs?|email writing|e[ -]?mail writing|invitation(?:s)?(?: and replies)?|reply to invitation|bio[ -]?data(?: writing)?|job application(?: writing)?|essay writing|creative writing|note writing)\b/i;
     const reading = /^(?:unseen|reading comprehension|discursive passage|case[ -]?based factual passage|factual passage|note[ -]?making|summari[sz](?:ing|ation)|summary writing)\b/i;
     for (const ch of chapters) {
       const mapped = clean(chapterAreas[ch] || '');
       let group = Object.keys(groups).find(g => key(g) === key(mapped));
-      if (!group) group = grammar.test(ch) ? 'Grammar' : writing.test(ch) ? 'Writing' : reading.test(ch) ? 'Reading' : 'Literature';
+      const label = key(ch);
+      if (!group) group = grammar.test(label) ? 'Grammar' : writing.test(label) ? 'Writing' : reading.test(label) ? 'Reading' : 'Literature';
       if (!groups[group].includes(ch)) groups[group].push(ch);
     }
     return groups;
@@ -12614,6 +12618,30 @@ if (cleanedErrors.length) {
       const rows = bp.rows.filter(r => r.type === type);
       const slots = rows.reduce((n,r) => n + r.count + r.orCount, 0);
       if (!names.length && slots) issues.push(`No ${type.toLowerCase()} topics selected. Select the taught topics before generating the question paper.`);
+      // Class X (184): Q4 is a formal letter and Q5 an analytical paragraph.
+      // Each has its own two independent alternatives; never rotate formats
+      // across these two different question groups.
+      if (!bankMode && grade === 10 && marks === 80 && type === 'Writing') {
+        const formal = names.filter(t => /^(?:formal letter\b|complaint letter\b|letter of complaint\b|letter to (?:the )?editor\b|letter$)/.test(englishFormatKey(t)));
+        const analytical = names.filter(t => /^analytical paragraph\b/.test(englishFormatKey(t)));
+        const unsupported = names.filter(t => !formal.includes(t) && !analytical.includes(t));
+        if (unsupported.length) issues.push(`Class 10 CBSE 80-mark writing requires formal letters and analytical paragraphs. These selected formats need a Custom Paper: ${unsupported.join('; ')}.`);
+        for (const [index, eligible] of [formal, analytical].entries()) {
+          const r = rows[index], label = index === 0 ? 'Formal letter' : 'Analytical paragraph';
+          const count = r.count + r.orCount;
+          if (!eligible.length) issues.push(`Class 10 CBSE: select at least one ${label.toLowerCase()} topic for Question ${index + 4}.`);
+          if (eligible.length > count) issues.push(`${label}: ${eligible.length} selected topics but only ${count} alternatives. Use a Custom Paper or reduce the selected topics; no topics will be silently omitted.`);
+          r.title = `${label} — choose one of two`;
+          r.englishSection = 'Writing';
+          r.allowedFormats = eligible.slice();
+          r.slotChapters = eligible.length ? Array.from({length:count}, (_,i) => eligible[i % eligible.length]) : [];
+          r.printInstruction = `Answer ANY ONE of the following two ${index === 0 ? 'formal-letter' : 'analytical-paragraph'} tasks, in 100–120 words:`;
+          r.generationRules = index === 0
+            ? 'Generate two independent five-mark formal-letter alternatives in 100–120 words each. Use the exact selected format named in each Chapter and Format tag. Each task must give a clear sender, recipient, purpose and sufficient context. Provide a complete model letter and marking guidance. Preserve both separate OR records.'
+            : 'Generate two independent five-mark analytical-paragraph alternatives in 100–120 words each. Both alternatives must be analytical paragraphs with different complete data, chart, graph, map, cue or other analytical stimuli. Render any table or chart as accurate SVG. Use the exact selected topic in Chapter and Format tags. Provide a complete model paragraph and marking guidance. Preserve both separate OR records.';
+        }
+        continue;
+      }
       if (!bankMode && names.length > slots) issues.push(`${type}: ${names.length} selected topics but only ${slots} printed/import alternatives. Use a Custom Paper or reduce the selected topics; no topics will be silently omitted.`);
       let offset = 0;
       for (const r of rows) {
@@ -12626,7 +12654,7 @@ if (cleanedErrors.length) {
         }
         offset += count;
         r.generationRules = type === 'Grammar'
-          ? 'Write ONE independent question for the specific grammar topic named in each record Chapter tag. Match only the selected taught topics. Vary task formats; do not combine unrelated topics in one one-mark item.'
+          ? 'Write ONE independent question for the specific grammar topic named in each record Chapter and Topic tag. Match only the selected taught topics. Vary contextual completion, MCQs, verb forms, reported speech and error correction where appropriate to the assigned topic; do not combine unrelated topics in one one-mark item.'
           : 'Write ONE complete independent writing task for the exact writing format named in each record Chapter tag. OR alternatives are separate tasks. Do not combine formats or use an unselected format. Supply a full model answer and format-appropriate word limit.';
         if (bankMode) r.generationRules = type === 'Grammar'
           ? 'Keep the selected literature lesson in [Chapter]. Supply [Section: Grammar], [Area: Grammar], [Topic: exact eligible topic] and [Exercise: actual exercise]. One independent item per record.'
@@ -12689,6 +12717,24 @@ if (cleanedErrors.length) {
     }
 
     return bp;
+  }
+
+  // The generated request and the importer must agree on required metadata.
+  // Bank records keep their literature Chapter; AI topic slots use that exact
+  // selected syllabus label in the separate Topic or Format tag as well.
+  function importRecordHeader(slot, context = {}) {
+    const r = slot.row;
+    const english = context.variant === 'english';
+    const section = r.englishSection || (english
+      ? (['Reading','Grammar','Writing'].includes(r.type) ? r.type
+        : ['Reading','Grammar','Writing'].includes(r.area) ? r.area : 'Literature')
+      : '');
+    const assignedTopic = r.slotChapters?.length ? slot.targetChapter : '';
+    const topic = assignedTopic || r.grammarTopic || `choose from ${(r.allowedTopics || []).join('; ') || 'selected grammar topics'}`;
+    const format = assignedTopic || r.writingFormat || `choose from ${(r.allowedFormats || []).join('; ') || 'selected writing formats'}`;
+    const readingKind = r.readingKind || (section === 'Reading' ? 'Prose' : '');
+    const subjectArea = english && ['Reading','Grammar','Writing'].includes(section) ? section : r.area ? `choose from ${r.area}` : '';
+    return `Q${context.number}: ${r.marks} Mark(s) [${r.type}] [Model: ${r.modelFilter || (slot.family === 'Any' ? 'choose an accurate model' : slot.family)}] [Subject: ${context.subject}] [Chapter: ${slot.targetChapter || 'choose exactly from selected chapters'}] [Class: ${context.class}] [Slot: ${slot.id}] [Competency: accurate cognitive skill] [CompetencyBased: Yes or No]${subjectArea ? ` [Area: ${subjectArea}]` : ''}${section ? ` [Section: ${section}]` : ''}${section === 'Grammar' ? ` [Topic: ${topic}] [Exercise: accurate task type]` : ''}${section === 'Writing' ? ` [Format: ${format}]` : ''}${readingKind ? ` [Reading Kind: ${readingKind}]` : ''}${slot.variant ? ' — independent OR alternative to the preceding record' : ''}`;
   }
 
       function buildChapterPreset(variant, marks = 80, settings = {}) {
@@ -13330,7 +13376,7 @@ if (cleanedErrors.length) {
     if (minCompetency < bp.marks * Number(settings.competencyMinimum || 0) / 100) errors.push('The final set does not meet the selected competency target after choices.');
     return { rows, minCompetency, errors, rowsReport: [], excluded: [] };
   }
-  root.SciMentraCBSE = { clone, key, type, area, family, normalize, normalPart, effectiveMarks, nodeErrors, patternMatches, compatible, fingerprint, allocateCounts, buildPreset, buildChapterPreset, validateBlueprint, planSlots, solve, competencyMinimum, parseImport, assembleFinalSet, TYPES, FAMILIES, VARIANTS, AREAS, sourceURL, englishBankCatalogue, englishTopicKey, englishFormatKey };
+  root.SciMentraCBSE = { clone, key, type, area, family, normalize, normalPart, effectiveMarks, nodeErrors, patternMatches, compatible, fingerprint, allocateCounts, buildPreset, buildChapterPreset, validateBlueprint, planSlots, solve, competencyMinimum, parseImport, assembleFinalSet, TYPES, FAMILIES, VARIANTS, AREAS, sourceURL, englishBankCatalogue, englishTopicKey, englishFormatKey, importRecordHeader };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SciMentraCBSE;
 })(typeof window === 'undefined' ? globalThis : window);
 
@@ -14182,6 +14228,7 @@ ${records.join('\n\n')}`;
       const chapters = index < 0 ? [] : selectedChapters(index);
       const grade = getSelectedClass();
             const signature = JSON.stringify([
+        'english-blueprint-2026-11-30',
         grade,
         cfg.marks,
         chapters,
@@ -14644,7 +14691,7 @@ ${records.join('\n\n')}`;
       const rows = cfg.blueprint.rows.map((r, ri) => {
         const records = slots.filter(s => s.ri === ri).map(slot => {
           questionNumber++;
-          return `Q${questionNumber}: ${r.marks} Mark(s) [${r.type}] [Model: ${r.modelFilter || (slot.family === 'Any' ? 'choose an accurate model' : slot.family)}] [Subject: ${cfg.subject}] [Chapter: ${slot.targetChapter || 'choose exactly from selected chapters'}] [Class: ${snapshot.class}] [Slot: ${slot.id}] [Competency: accurate cognitive skill] [CompetencyBased: Yes or No]${r.area ? ` [Area: choose from ${r.area}]` : ''}${r.englishSection ? ` [Section: ${r.englishSection}]` : ''}${r.type === 'Grammar' && r.allowedTopics ? ` [Topic: choose from ${r.allowedTopics.join('; ')}] [Exercise: accurate task type]` : ''}${r.type === 'Writing' && r.allowedFormats ? ` [Format: choose from ${r.allowedFormats.join('; ')}]` : ''}${r.readingKind ? ` [Reading Kind: ${r.readingKind}]` : ''}${slot.variant ? ' — independent OR alternative to the preceding record' : ''}`;
+          return C.importRecordHeader(slot, { number: questionNumber, subject: cfg.subject, class: snapshot.class, variant: cfg.variant });
         });
         return `${r.section} — ${r.title}\nType: ${r.type}; marks each: ${r.marks}; import items: ${r.count}; printed main questions: ${r.grouped || r.attempt < r.count ? 1 : r.count}; attempt: ${r.attempt}; extra OR records: ${r.orCount}; counted marks: ${r.attempt * r.marks}.\n${r.pattern ? `Subpart pattern: ${r.pattern.map((p, i) => `${i + 1}: ${p.any ? `attempt any ${p.any} of ${p.count}, ${p.marks} mark(s) each` : `${p.marks} mark(s)${ p.alternatives > 1 ? ` with ${p.alternatives} total choices (including the first choice; answer only one)` : ''}`}`).join('; ')}.\n` : ''}${r.modelFilter ? `Required model: ${r.modelFilter}.\n` : ''}${r.printInstruction ? `Printed instruction: ${r.printInstruction}\n` : ''}${r.generationRules ? `Question styles: ${r.generationRules}\n` : ''}Required import records in this order:\n${records.join('\n')}`;
       }).join('\n\n');
