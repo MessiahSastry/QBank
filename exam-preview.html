@@ -5814,11 +5814,16 @@ function refreshExamPagePicker(totalPages) {
 
   if (!pageSelect) return;
 
-  pageSelect.innerHTML = Array.from(
-    { length: safeTotal },
-    (_, index) =>
-      `<option value="${index}">Page ${index + 1}</option>`
-  ).join('');
+  // Do not rebuild a focused page selector unless the page count changed.
+  if (pageSelect.options.length !== safeTotal ||
+      Array.from(pageSelect.options).some((option, index) =>
+        option.value !== String(index))) {
+    pageSelect.innerHTML = Array.from(
+      { length: safeTotal },
+      (_, index) =>
+        `<option value="${index}">Page ${index + 1}</option>`
+    ).join('');
+  }
 
   pageSelect.value =
     String(window.__examCurrentPageIndex);
@@ -10629,31 +10634,49 @@ function updateSliderUIFromPage() {
   }
 }
 
-function scrollToSelectedExamPage() {
-  const targetPage =
-    document.querySelector(
-      '.exam-paginated-page' +
-      `[data-page-index="` +
-      `${window.__examCurrentPageIndex}"]`
-    );
+function selectedExamPageElement(index = window.__examCurrentPageIndex) {
+  return document.querySelector(
+    `#print-preview .exam-paginated-page[data-page-index="${index}"]`
+  );
+}
 
+function captureExamPageAnchor(index = window.__examCurrentPageIndex) {
+  const page = selectedExamPageElement(index);
+  if (!page) return null;
+  const rect = page.getBoundingClientRect();
+  // Preserve the position within the selected visible page, not the old
+  // absolute scroll offset (the document is rebuilt during repagination).
+  return {
+    index,
+    viewportTop: rect.bottom > 0 && rect.top < window.innerHeight
+      ? rect.top
+      : 90
+  };
+}
+
+function scrollToSelectedExamPage(viewportTop = 90) {
+  const targetPage = selectedExamPageElement();
   if (!targetPage) return;
 
-  const top =
+  const top = Math.max(0,
     targetPage.getBoundingClientRect().top +
-    window.pageYOffset -
-    90;
+    window.pageYOffset - viewportTop
+  );
 
-  window.scrollTo({
-    top,
-    behavior: 'smooth'
-  });
+  // Instant navigation avoids a half-completed smooth scroll selecting
+  // the wrong page when the teacher immediately opens Print Settings.
+  window.scrollTo({ top, behavior: 'instant' });
 }
 
 if (floatingSettingsBtn) {
   floatingSettingsBtn.onclick = function() {
-    window.__examCurrentPageIndex =
-      getVisibleExamPageIndex();
+    // During a rebuild the preview can be temporarily empty. Do not
+    // silently select Page 1 merely because the pages are being measured.
+    if (!examRepaginateBusy && !examRepaginateTimer &&
+        document.querySelector('#print-preview .exam-paginated-page')) {
+      window.__examCurrentPageIndex =
+        getVisibleExamPageIndex();
+    }
 
     if (pageSelect) {
       pageSelect.value =
@@ -10688,6 +10711,13 @@ if (pageSelect) {
           Number(this.value) || 0
         );
 
+      // Explicit dropdown selection wins over any pending slider render.
+      if (examRepaginateTimer !== null || examRepaginateBusy) {
+        examRepaginateAnchor = {
+          index: window.__examCurrentPageIndex,
+          viewportTop: 90
+        };
+      }
       updateSliderUIFromPage();
       scrollToSelectedExamPage();
     }
@@ -10787,35 +10817,64 @@ function updateMargin() {
 }
 
 let examRepaginateTimer = null;
+let examRepaginateSequence = 0;
+let examRepaginateBusy = false;
+let examRepaginateAnchor = null;
 
 function queueExamRepagination() {
-  const lockedPageIndex =
-    window.__examCurrentPageIndex;
+  const index = window.__examCurrentPageIndex;
+  const captured = captureExamPageAnchor(index);
+  if (captured && !examRepaginateBusy) {
+    examRepaginateAnchor = captured;
+  } else if (!examRepaginateAnchor || examRepaginateAnchor.index !== index) {
+    examRepaginateAnchor = { index, viewportTop: 90 };
+  }
 
+  const sequence = ++examRepaginateSequence;
   clearTimeout(examRepaginateTimer);
 
-  examRepaginateTimer = setTimeout(
-    async () => {
+  examRepaginateTimer = setTimeout(async () => {
+    if (sequence !== examRepaginateSequence) return;
+    examRepaginateTimer = null;
+    examRepaginateBusy = true;
+
+    try {
       await renderPrintPreview();
       await waitForPreviewReady();
 
-      const pageCount =
-        document.querySelectorAll(
-          '#print-preview ' +
-          '.exam-paginated-page'
-        ).length;
+      // A later slider change or selection must not be overwritten by
+      // an older asynchronous pagination pass.
+      if (sequence !== examRepaginateSequence) return;
 
-      window.__examCurrentPageIndex =
-        Math.min(
-          lockedPageIndex,
-          Math.max(0, pageCount - 1)
-        );
+      const pageCount = document.querySelectorAll(
+        '#print-preview .exam-paginated-page'
+      ).length;
+      if (!pageCount) return;
 
+      // The anchor carries the most recent explicit choice. An intermediate
+      // render may have temporarily clamped the visible page count.
+      const anchor = examRepaginateAnchor;
+      if (anchor) {
+        window.__examCurrentPageIndex =
+          Math.min(anchor.index, pageCount - 1);
+      }
+      // Clamp only if the chosen page genuinely disappeared.
       refreshExamPagePicker(pageCount);
+      scrollToSelectedExamPage(
+        anchor?.index === window.__examCurrentPageIndex
+          ? anchor.viewportTop
+          : 90
+      );
       updateSliderUIFromPage();
-    },
-    350
-  );
+    } catch (error) {
+      console.error('Could not refresh page-wise print settings:', error);
+    } finally {
+      if (sequence === examRepaginateSequence) {
+        examRepaginateBusy = false;
+        examRepaginateAnchor = null;
+      }
+    }
+  }, 350);
 }
 
 gapSlider?.addEventListener(
