@@ -18,6 +18,7 @@
 <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
 
   <meta charset="UTF-8" />
+  <script src="exam-images.js?v=20261226-choices"></script>
   <title>Exam Review | St. Patrick's School</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css">
@@ -331,7 +332,7 @@
         ${index ? '<p style="text-align:center"><b>OR</b></p>' : ''}
         <div>
           <b>(${String.fromCharCode(65 + index)})</b>
-          ${questionTree(alternative)}
+          ${questionTree(alternative, includeImage)}
         </div>
       `).join('');
     }
@@ -340,9 +341,8 @@
       question.question || question.body || '';
     let html = rich(stem);
 
-    if (includeImage && imageURL(question.image)) {
-      html += `<p><img src="${esc(question.image)}"
-        alt="Question figure" data-image-percent="${Math.min(100, Math.max(25, Number(question.imageWidthPercent) || 60))}"></p>`;
+    if (includeImage) {
+      html += window.SciMentraQuestionImages.render(question);
     }
 
     if (question.options?.length) {
@@ -868,6 +868,8 @@
               type: composite ? 'Descriptive' : row.type,
               mcqType: composite ? 'Descriptive' : row.type,
                             options: composite ? [] : (question.options || []),
+              images: window.SciMentraQuestionImages.nativeImages(question),
+              imageChoiceLabels: window.SciMentraQuestionImages.targets(question),
               image: imageURL(question.image),
               imageWidthPercent: Math.min(100, Math.max(25, Number(question.imageWidthPercent) || 60)),
               imagePlacement: question.imagePlacement || 'whole',
@@ -1227,18 +1229,7 @@
             </b>
           </div>
 
-          ${
-            imageURL(question.image)
-              ? `
-                <div class="question-img-block">
-                  <img
-                    class="question-img"
-                    src="${esc(question.image)}"
-                    alt="Question figure">
-                </div>
-              `
-              : ''
-          }
+          ${window.SciMentraQuestionImages.render(question)}
 
           <div
             class="options-block"
@@ -3014,41 +3005,7 @@ const __scScience910 =
       <span class="marks-box no-mjx" contenteditable="${__erEnglishRow ? 'false' : 'plaintext-only'}" tabindex="0">${q.marks || section.marksPerQuestion || ''}</span>
       <span class="marks-label">Marks</span>
 
-      <div class="q-imgwrap" data-qkey="${subjIdx}|${sIdx}|${qIdx}">
-        <div class="q-imgbar">
-          <button type="button" data-act="pick">Upload</button>
-           <button type="button" data-act="fit">Fit</button>
-          <button type="button" data-act="zout">−</button>
-          <span data-image-percent style="min-width:42px;text-align:center;font-weight:700;color:#17518a">60%</span>
-          <button type="button" data-act="zin">+</button>
-          <button type="button" data-act="reset">Reset</button>
-          
-          <button type="button" data-act="remove">Remove</button>
-
-          ${(
-            (Array.isArray(q.alternatives) && q.alternatives.length > 1) ||
-            (/\(\s*A\s*\)/i.test(fullRaw) &&
-             /\(\s*B\s*\)/i.test(fullRaw) &&
-             /\bOR\b/i.test(fullRaw))
-          ) ? `
-            <label style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:13px">
-              Image belongs to
-              <select data-image-placement style="padding:5px;border:1px solid #bcd6ef;border-radius:6px">
-                <option value="whole" ${!['A','B'].includes(q.imagePlacement) ? 'selected' : ''}>Whole question</option>
-                <option value="A" ${q.imagePlacement === 'A' ? 'selected' : ''}>(A)</option>
-                <option value="B" ${q.imagePlacement === 'B' ? 'selected' : ''}>(B)</option>
-              </select>
-            </label>
-          ` : ''}
-
-          <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
-
-        </div>
-        <div class="q-imgbox ${q.image ? '' : 'empty'}" tabindex="0">
-          ${q.image ? `<img src="${q.image}" alt="question image">` : ''}
-        </div>
-        <div class="q-imghint">Tip: Ctrl/Cmd+V to paste, or drag and drop an image. Use − / + to adjust width by 5%. Fit or Reset restores 60%.</div>
-      </div>
+      ${window.SciMentraQuestionImages.controls(q, `${subjIdx}|${sIdx}|${qIdx}`, fullRaw)}
     </div>
   </div>`;
 }
@@ -3726,23 +3683,25 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
 
   function attachImageBoxes(root){
     const wraps = root.querySelectorAll('.q-imgwrap');
+    const resizedEditors = new Set();
     wraps.forEach(wrap => {
       const box = wrap.querySelector('.q-imgbox');
       const fileInput = wrap.querySelector('input[type="file"]');
       const btn = act => wrap.querySelector(`[data-act="${act}"]`);
       const qkey = wrap.dataset.qkey; // "subj|sec|q"
+      const imageTarget = wrap.dataset.imageTarget || 'whole';
 
       
       // Restore saved percentage or use the A4-friendly default.
       box._percent = Math.max(
         25,
-        Math.min(100, Number(getQ()?.imageWidthPercent) || 60)
+        Math.min(100, Number(window.SciMentraQuestionImages.entries(getQ() || {})[imageTarget]?.widthPercent) || 60)
       );
 
 
       // helpers
       function getPaper(){ try { return JSON.parse(sessionStorage.getItem("examPaper")||"null"); } catch { return null; } }
-      function setPaper(p){ sessionStorage.setItem("examPaper", JSON.stringify(p)); }
+      function setPaper(p){ setExamPaper(p); }
       function getQ(){
         const [si, se, qi] = qkey.split('|').map(Number);
         return getPaper()?.subjects?.[si]?.sections?.[se]?.questions?.[qi];
@@ -3758,7 +3717,10 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
         const paper = getPaper();
         const [si, se, qi] = qkey.split('|').map(Number);
         const q = paper?.subjects?.[si]?.sections?.[se]?.questions?.[qi];
-        if (q){ q.image = src; setPaper(paper); }
+        if (q){
+          window.SciMentraQuestionImages.set(q, imageTarget, src, 60);
+          setPaper(paper);
+        }
         fit(); // auto-fit on first load
       }
       function clearImg(){
@@ -3768,7 +3730,10 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
         const paper = getPaper();
         const [si, se, qi] = qkey.split('|').map(Number);
         const q = paper?.subjects?.[si]?.sections?.[se]?.questions?.[qi];
-        if (q && q.image){ delete q.image; setPaper(paper); }
+        if (q){
+          window.SciMentraQuestionImages.set(q, imageTarget, '');
+          setPaper(paper);
+        }
         resetView();
       }
       
@@ -3797,7 +3762,7 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
         const q = paper?.subjects?.[si]?.sections?.[se]?.questions?.[qi];
 
         if (q){
-          q.imageWidthPercent = box._percent;
+          window.SciMentraQuestionImages.resize(q, imageTarget, box._percent);
           setPaper(paper);
         }
 
@@ -3813,48 +3778,43 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
       }
 
 
-      // upload via file picker
-      btn('pick')?.addEventListener('click', ()=> fileInput.click());
-      fileInput?.addEventListener('change', e=>{
-        const f = e.target.files && e.target.files[0]; if(!f) return;
-        if (!/^image\/(png|jpeg|webp)$/.test(f.type)){ alert('Use PNG/JPEG/WebP'); return; }
-        if (f.size > 20*1024*1024){ alert('Max 20 MB'); return; }
-        const r = new FileReader();
-        r.onload = ()=> setImg(r.result);
-        r.readAsDataURL(f); // store data URL → persists via sessionStorage
+      function readImage(file) {
+        if (!file) return;
+        if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+          alert('Use PNG/JPEG/WebP'); return;
+        }
+        if (file.size > 20*1024*1024) { alert('Max 20 MB'); return; }
+        const reader = new FileReader();
+        reader.onload = () => setImg(reader.result);
+        reader.onerror = () => alert('Could not read this image. Please choose it again.');
+        reader.readAsDataURL(file);
+      }
+
+      btn('pick')?.addEventListener('click', () => fileInput.click());
+      fileInput?.addEventListener('change', event => {
+        readImage(event.target.files?.[0]);
+        event.target.value = '';
       });
 
-      // paste from clipboard
-      box.addEventListener('paste', e=>{
-        const items = (e.clipboardData && e.clipboardData.items) || [];
-        for (const it of items){
-          if (it.kind === 'file' && /^image\//.test(it.type)){
-            e.preventDefault();
-            const f = it.getAsFile();
-            if (!f) return;
-            const r = new FileReader();
-            r.onload = ()=> setImg(r.result);
-            r.readAsDataURL(f);
+      box.addEventListener('paste', event => {
+        for (const item of event.clipboardData?.items || []) {
+          if (item.kind === 'file' && /^image\//.test(item.type)) {
+            event.preventDefault();
+            readImage(item.getAsFile());
             break;
           }
         }
       });
 
-      // drag & drop
-      box.addEventListener('dragover', e=>{ e.preventDefault(); box.style.borderColor = '#1762a7'; });
-      box.addEventListener('dragleave', ()=>{ box.style.borderColor = '#bcd6ef'; });
-      box.addEventListener('drop', e=>{
-        e.preventDefault(); box.style.borderColor = '#bcd6ef';
-        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-        if (!f) return;
-        if (!/^image\/(png|jpeg|webp)$/.test(f.type)){ alert('Use PNG/JPEG/WebP'); return; }
-        if (f.size > 20*1024*1024){ alert('Max 20 MB'); return; }
-        const r = new FileReader();
-        r.onload = ()=> setImg(r.result);
-        r.readAsDataURL(f);
+      box.addEventListener('dragover', event => {
+        event.preventDefault(); box.style.borderColor = '#1762a7';
+      });
+      box.addEventListener('dragleave', () => { box.style.borderColor = '#bcd6ef'; });
+      box.addEventListener('drop', event => {
+        event.preventDefault(); box.style.borderColor = '#bcd6ef';
+        readImage(event.dataTransfer?.files?.[0]);
       });
 
-      
       // Percentage controls for question images.
       // Normal page scrolling is preserved.
       btn('fit')?.addEventListener('click', fit);
@@ -3874,7 +3834,9 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
       const editor = wrap.closest('.question-row')?.querySelector('.question-text');
       const inlineImages = Array.from(editor?.querySelectorAll('img[data-image-percent]') || []);
 
-      inlineImages.forEach((img, imageIndex) => {
+      if (editor && !resizedEditors.has(editor)) {
+        resizedEditors.add(editor);
+        inlineImages.forEach((img, imageIndex) => {
         const bar = document.createElement('div');
         bar.className = 'q-imgbar';
 
@@ -3914,7 +3876,8 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
 
         bar.querySelector('[data-inline-reset]').onclick = () => resizeInline(60);
         editor.before(bar);
-      });
+        });
+      }
 
       // Display the current saved percentage.
       applyTransform();
@@ -4323,37 +4286,15 @@ if (optNodes && optNodes.length === 4) {
     }
 
     
-    // Save the image and its selected width percentage.
-    const wrap = qr.querySelector('.q-imgwrap');
-
-    if (wrap){
-      const img = wrap.querySelector('.q-imgbox img');
+    // Each OR alternative retains its own image and width.
+    qr.querySelectorAll('.q-imgwrap').forEach(wrap => {
+      const image = wrap.querySelector('.q-imgbox img');
       const box = wrap.querySelector('.q-imgbox');
-      const q = paper.subjects[subjIdx]
-        .sections[secIdx].questions[qIdx];
-
-      if (img && img.src){
-        q.image = img.src;
-      } else {
-        delete q.image;
-      }
-
-      
-      q.imageWidthPercent = Math.max(
-        25,
-        Math.min(100, Number(box?._percent) || 60)
+      const q = paper.subjects[subjIdx].sections[secIdx].questions[qIdx];
+      window.SciMentraQuestionImages.set(
+        q, wrap.dataset.imageTarget || 'whole', image?.src || '', box?._percent || 60
       );
-
-      // Save whether the image belongs to A, B or the whole question.
-      const imagePlacementSelect = wrap.querySelector(
-        '[data-image-placement]'
-      );
-
-      q.imagePlacement = imagePlacementSelect
-        ? imagePlacementSelect.value
-        : 'whole';
-
-    }
+    });
 
   });
 
@@ -5939,3 +5880,4 @@ try {
 </div>
 </body>
 </html>
+

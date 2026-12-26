@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <script src="exam-images.js?v=20261226-choices"></script>
   <title>Exam Print Preview | St. Patrick's School</title>
     <meta name="viewport" content="width=900, initial-scale=1.0">
   <script>
@@ -1380,7 +1381,7 @@
         ${index ? '<p style="text-align:center"><b>OR</b></p>' : ''}
         <div>
           <b>(${String.fromCharCode(65 + index)})</b>
-          ${questionTree(alternative)}
+          ${questionTree(alternative, includeImage)}
         </div>
       `).join('');
     }
@@ -1389,9 +1390,8 @@
       question.question || question.body || '';
     let html = rich(stem);
 
-    if (includeImage && imageURL(question.image)) {
-      html += `<p><img src="${esc(question.image)}"
-        alt="Question figure" data-image-percent="${Math.min(100, Math.max(25, Number(question.imageWidthPercent) || 60))}"></p>`;
+    if (includeImage) {
+      html += window.SciMentraQuestionImages.render(question);
     }
 
     if (question.options?.length) {
@@ -1919,6 +1919,8 @@
               mcqType: composite ? 'Descriptive' : row.type,
                            options: composite ? [] : (question.options || []),
               
+              images: window.SciMentraQuestionImages.nativeImages(question),
+              imageChoiceLabels: window.SciMentraQuestionImages.targets(question),
               image: imageURL(question.image),
               imagePlacement: question.imagePlacement || 'whole',
               imageWidthPercent: Math.min(
@@ -2375,21 +2377,7 @@
             </b>
           </div>
 
-          ${
-            imageURL(question.image)
-              ? `
-                
-<div class="question-img-block">
-                  <img
-                    class="question-img"
-                    src="${esc(question.image)}"
-                    alt="Question figure"
-                    style="width:${Math.min(100, Math.max(10, parseFloat(question.imageWidthPercent) || 60))}%;max-width:100%;height:auto">
-                </div>
-
-              `
-              : ''
-          }
+          ${window.SciMentraQuestionImages.render(question)}
 
           <div
             class="options-block"
@@ -3893,7 +3881,7 @@ function __epBuildParagraphPreviewQuestionHtml(
       })
       .join('');
 
-  const imageHTML = normalized.image
+  const imageHTML = Object.keys(window.SciMentraQuestionImages.entries(normalized)).length
     ? `
       <div
         class="
@@ -3902,12 +3890,7 @@ function __epBuildParagraphPreviewQuestionHtml(
         "
         data-exam-flow-piece="paragraph-image">
 
-        <div class="question-img-block">
-          <img
-            class="question-img"
-            src="${normalized.image}"
-            alt="Question Image">
-        </div>
+        ${window.SciMentraQuestionImages.render(normalized)}
       </div>
     `
     : '';
@@ -4037,28 +4020,12 @@ function __epBuildMatchingListPreviewQuestionHtml(
   }
 
 
-  const imageHTML =
-    q.image
-      ? `
-        <div
-          class="
-            matching-image-piece
-            exam-flow-piece
-          "
-          data-exam-flow-piece="matching-image">
+  const imageHTML = Object.keys(window.SciMentraQuestionImages.entries(q)).length
+    ? `<div class="matching-image-piece exam-flow-piece" data-exam-flow-piece="matching-image">
+        ${window.SciMentraQuestionImages.render(q)}
+      </div>`
+    : '';
 
-          <div class="question-img-block">
-
-            <img
-              class="question-img"
-              src="${q.image}"
-              alt="Question Image">
-
-          </div>
-
-        </div>
-      `
-      : '';
 
 
   return `
@@ -4240,7 +4207,7 @@ function __epBuildMatchingMatrixPreviewQuestionHtml(
     `;
   }
 
-  const imageHTML = q.image
+  const imageHTML = Object.keys(window.SciMentraQuestionImages.entries(q)).length
     ? `
       <div
         class="
@@ -4249,12 +4216,7 @@ function __epBuildMatchingMatrixPreviewQuestionHtml(
         "
         data-exam-flow-piece="matching-image">
 
-        <div class="question-img-block">
-          <img
-            class="question-img"
-            src="${q.image}"
-            alt="Question Image">
-        </div>
+        ${window.SciMentraQuestionImages.render(q)}
       </div>
     `
     : '';
@@ -4687,6 +4649,8 @@ function buildAnswerKeyDoc(examData) {
           html: q.html || q.renderedHTML || q.finalHTML || q.formattedHTML || '',
           options: Array.isArray(q.options) ? q.options : [],
                     
+                    images: window.SciMentraQuestionImages.entries(q),
+                    imagePlacement: q.imagePlacement || 'whole',
                     image: q.image || '',
                     
 imageWidthPercent: Math.min(
@@ -5140,9 +5104,7 @@ function buildAnswerKeyQuestionHtml(q, subjectName = '') {
   const optionsData = encodeURIComponent(JSON.stringify(optionLines));
   const answerHTML = formatAnswerKeyAnswerHtml(q.answer, subjectName);
   const explanationHTML = formatAnswerKeyExplanationHtml(q.explanation, q.answer, subjectName);
-  const imageHTML = q.image
-    ? `<div class="question-img-block"><img class="question-img" src="${q.image}" alt="Question Image"></div>`
-    : '';
+  const imageHTML = window.SciMentraQuestionImages.render(q);
 
   return `
     <div class="question-container" style="margin-bottom:16px;">
@@ -8104,13 +8066,13 @@ function cbsePrintQuestion(question, number, section) {
     // Main-question diagrams appear before subquestions.
     // Explicit A/B placement from Exam Review takes priority.
 
-    const imageBlock = holder.querySelector(
+    const imageBlocks = holder.querySelectorAll(
       '.question-body > .question-img-block'
     );
 
-    if (imageBlock) {
+    imageBlocks.forEach(imageBlock => {
       const placement = String(
-        q.imagePlacement || 'whole'
+        imageBlock.dataset.imagePlacement || q.imagePlacement || 'whole'
       ).toUpperCase();
 
       const alternatives = Array.from(
@@ -8130,17 +8092,34 @@ function cbsePrintQuestion(question, number, section) {
       const alternativeA = findAlternative('A');
       const alternativeB = findAlternative('B');
 
-      const selectedAlternative =
-        placement === 'A' ? alternativeA :
-        placement === 'B' ? alternativeB :
-        null;
+      const selectedAlternative = /^[A-Z]$/.test(placement)
+        ? findAlternative(placement)
+        : null;
 
       const partSelector =
         '.cbse-subquestion-row, .sc-subquestion, ' +
         '.paragraph-sub-block, .subpart';
 
       function placeBeforeSubquestions(container) {
-        const firstPart = container.querySelector(partSelector);
+        let firstPart = container.querySelector(partSelector);
+
+        // Descriptive alternatives may still contain plain (a)/(b) lines,
+        // rather than the numbered case-study row elements.
+        if (!firstPart) {
+          const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            if (node.parentElement.closest('svg, math, mjx-container')) continue;
+            const match = node.textContent.match(/(?:^|\n)\s*\((?:[a-z]|[ivxlcdm]+|\d+)\)(?:\s|$)/i);
+            if (!match) continue;
+            const block = node.parentElement.closest('p, .cbse-hanging-choice');
+            firstPart = block && block !== container && container.contains(block) &&
+              /^\s*\((?:[a-z]|[ivxlcdm]+|\d+)\)(?:\s|$)/i.test(block.textContent)
+              ? block
+              : match.index ? node.splitText(match.index) : node;
+            break;
+          }
+        }
 
         if (!firstPart) return false;
 
@@ -8262,28 +8241,22 @@ function cbsePrintQuestion(question, number, section) {
           ':scope > .cbse-hanging-content'
         );
 
-        if (!content ||
-            !placeBeforeSubquestions(content)) {
-          selectedAlternative.insertAdjacentElement(
-            'afterend',
-            imageBlock
-          );
+        if (content) {
+          if (!placeBeforeSubquestions(content)) content.appendChild(imageBlock);
+        } else {
+          selectedAlternative.insertAdjacentElement('afterend', imageBlock);
         }
 
-      } else if (placeBeforeSubquestions(stem)) {
-        // Image belongs to the complete main question.
-        // Already inserted before its subquestions.
-
-      } else if (alternativeA && alternativeB) {
-        // An OR question without numbered subquestions.
-        alternativeA.insertAdjacentElement(
-          'beforebegin',
-          imageBlock
-        );
+      } else if (alternativeA && alternativeB &&
+                 !alternativeA.closest('.cbse-subquestion-row')) {
+        // A shared diagram precedes the main OR alternatives.
+        alternativeA.insertAdjacentElement('beforebegin', imageBlock);
+      } else {
+        placeBeforeSubquestions(stem);
       }
 
       // Ordinary questions retain their normal image position.
-    }
+    });
 
 
     const line = stem.parentElement;
@@ -9704,14 +9677,7 @@ if (printSubjects.length > 1) {
 
     const optionsHTML = renderOptionsLayout(optionLines);
     
-const imageWidth = Math.min(
-  100,
-  Math.max(25, Number(q.imageWidthPercent) || 60)
-);
-
-const imageHTML = q.image
-  ? `<div class="question-img-block"><img class="question-img" src="${q.image}" alt="Question Image" style="width:${imageWidth}%;max-width:100%;height:auto" /></div>`
-  : '';
+const imageHTML = window.SciMentraQuestionImages.render(q);
 
 
     // <-- 3. FINAL HTML (avoid double-formatting)
@@ -9902,14 +9868,7 @@ if (section.questions && section.questions.length > 0) {
 
     const optionsHTML = renderOptionsLayout(optionLines);
     
-const imageWidth = Math.min(
-  100,
-  Math.max(10, parseFloat(q.imageWidthPercent) || 60)
-);
-
-const imageHTML = q.image
-  ? `<div class="question-img-block"><img class="question-img" src="${q.image}" alt="Question Image" style="width:${imageWidth}%;max-width:100%;height:auto" /></div>`
-  : '';
+const imageHTML = window.SciMentraQuestionImages.render(q);
 
 
     // <-- 3. FINAL HTML (avoid double-formatting)
@@ -10956,3 +10915,4 @@ window.addEventListener(
 </script>
 </body>
 </html>
+
