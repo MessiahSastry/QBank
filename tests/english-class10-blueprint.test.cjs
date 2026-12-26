@@ -46,7 +46,10 @@ test('the full selected syllabus includes all five grammar and three writing top
   assert.deepEqual(plain(bp.englishIssues), []);
   assert.deepEqual(plain(bp.englishTopics.Grammar), grammar);
   assert.deepEqual(plain(bp.englishTopics.Writing), writing);
-  assert.deepEqual(plain(bp.englishTopics.Literature), literature);
+  assert.deepEqual(plain(bp.englishTopics.Prose), literature.slice(0, 2));
+  assert.deepEqual(plain(bp.englishTopics.Drama), ['The Proposal']);
+  assert.deepEqual(plain(bp.englishTopics.Poetry), literature.slice(3, 7));
+  assert.deepEqual(plain(bp.englishTopics.Supplementary), literature.slice(7));
 });
 
 test('Class 10 retains 80 marks, 11 printed groups and 34 import records', () => {
@@ -148,7 +151,7 @@ test('each writing category reports a missing selection or coverage conflict', (
 
 test('manual areas retain priority and a literary letter is not a writing topic', () => {
   const bp = preset({ chapters: [...chapters, 'A Letter to God', 'Formal Letter'], chapterAreas: { 'Formal Letter': 'Literature' } });
-  assert.ok(bp.englishTopics.Literature.includes('A Letter to God'));
+  assert.ok(bp.englishTopics.Prose.includes('A Letter to God'));
   assert.ok(bp.englishTopics.Literature.includes('Formal Letter'));
   assert.ok(!bp.englishTopics.Writing.includes('Formal Letter'));
 });
@@ -182,13 +185,17 @@ test('bank headers keep literature Chapter separate from Topic and Format', () =
 
 function importFixture(bp) {
   let literatureIndex = 0;
+  const areaIndex = new Map();
   return C.planSlots(bp).map((slot, i) => {
     const r = slot.row;
-    const chapter = slot.targetChapter || literature[(literatureIndex++) % literature.length];
+    const pool = r.allowedChapters?.length ? r.allowedChapters : literature;
+    const counter = areaIndex.get(r.area) || 0;
+    areaIndex.set(r.area, counter + 1);
+    const chapter = slot.targetChapter || pool[counter % pool.length];
     const meta = header(slot, i + 1)
       .replace('choose exactly from selected chapters', chapter)
       .replace('choose an accurate model', 'Interpretation')
-      .replace(/\[Area: choose from ([^\]]+)\]/, (_, choices) => `[Area: ${choices.split('|')[0]}]`)
+       .replace(/\[Area: choose from ([^\]]+)\]/, (_, choices) => `[Area: ${C.class10LiteratureArea(chapter) || choices.split('|')[0]}]`)
       .replace('accurate cognitive skill', 'Interpretation')
       .replace('Yes or No', 'No');
     const body = r.pattern
@@ -219,4 +226,121 @@ test('import validation still rejects missing tags and a letter in the paragraph
   assert.match(C.assembleFinalSet(bp, parsed, settings).errors.join('\n'), /Writing needs its Format tag/);
   paragraph.writingFormat = 'Complaint Letters';
   assert.match(C.assembleFinalSet(bp, parsed, settings).errors.join('\n'), /writing Format is outside/);
+});
+
+const fullLiterature = [
+  'A Letter to God','Nelson Mandela - Long Walk to Freedom','Stories About Flying',
+  'From the Diary of Anne Frank','Glimpses of India','Mijbil the Otter',
+  'Madam Rides the Bus','The Sermon at Benares','The Proposal',
+  'Dust of Snow','Fire and Ice','A Tiger in the Zoo','How to Tell Wild Animals',
+  'The Ball Poem','Amanda!','The Trees','Fog','The Tale of Custard the Dragon','For Anne Gregory',
+  'A Triumph of Surgery',"The Thief's Story",'The Midnight Visitor','A Question of Trust',
+  'Footprints Without Feet','The Making of a Scientist','The Necklace','Bholi','The Book that Saved the Earth'
+];
+const fullSyllabus = [
+  'Discursive Passage','Case-based Factual Passage','Determiners','Tenses','Modals',
+  'Subject-Verb Concord','Reported Speech','Formal Letter','Analytical Paragraph',
+  ...fullLiterature
+];
+const fullSettings = {...settings,chapters:fullSyllabus};
+const fullPreset = () => C.buildChapterPreset('english', 80, fullSettings);
+
+test('complete official 2026–27 selection classifies all 28 units without manual mapping',()=>{
+  const bp=fullPreset();
+  assert.deepEqual(plain(bp.englishIssues),[]);
+  assert.equal(bp.englishTopics.Prose.length,8);
+  assert.equal(bp.englishTopics.Drama.length,1);
+  assert.equal(bp.englishTopics.Poetry.length,10);
+  assert.equal(bp.englishTopics.Supplementary.length,9);
+  assert.equal(bp.englishTopics.Literature.length,0);
+  assert.equal(bp.englishTopics.Reading.length,2);
+  assert.equal(bp.englishTopics.Grammar.length,5);
+  assert.equal(bp.englishTopics.Writing.length,2);
+  assert.equal(bp.rows[0].fixedChapter,'Discursive Passage');
+  assert.equal(bp.rows[1].fixedChapter,'Case-based Factual Passage');
+  assert.equal(bp.rows[5].area,'Prose|Drama');
+  assert.equal(bp.rows[6].area,'Poetry');
+  assert.equal(bp.rows[8].area,'Supplementary');
+  assert.equal(bp.rows[10].area,'Supplementary');
+  assert.deepEqual(plain(C.validateBlueprint(bp)),[]);
+  assert.equal(C.planSlots(bp).length,34);
+  assert.equal(bp.rows.reduce((s,r)=>s+r.attempt*r.marks,0),80);
+});
+test('official aliases and curly apostrophes retain the correct book',()=>{
+  for(const [title,expected] of [
+    ['Two Stories About Flying (His First Flight and The Black Aeroplane)','Prose'],
+    ['Glimpses of India (A Baker from Goa, Coorg, Tea from Assam)','Prose'],
+    ['The Thief’s Story','Supplementary'],['Trees','Poetry'],['The Proposal (Play)','Drama']
+  ])assert.equal(C.class10LiteratureArea(title),expected);
+});
+test('full syllabus can be selected and a valid 34-record paper imports even with unsampled literature',()=>{
+  const bp=fullPreset();
+  const parsed=C.parseImport(importFixture(bp),fullSettings);
+  const represented=new Set(parsed.map(q=>q.chapter));
+  assert.equal(parsed.length,34);
+  assert.ok(fullLiterature.some(ch=>!represented.has(ch)));
+  assert.equal(C.samplesClass10English(bp),true);
+  const result=C.assembleFinalSet(bp,parsed,fullSettings);
+  assert.deepEqual(plain(result.errors),[]);
+  assert.equal(result.rows.length,11);
+  assert.equal(result.rows.reduce((sum,row)=>sum+row.attempt*row.marks,0),80);
+});
+test('wrong book or out-of-syllabus chapter is still rejected',()=>{
+  const bp=fullPreset();
+  const parsed=C.parseImport(importFixture(bp),fullSettings);
+  let wrong=parsed.map(q=>({...q}));
+  const mainSlot=wrong.find(q=>q.slot==='5:0:0');
+  // Even a misleading Prose label cannot move a supplementary chapter into First Flight.
+  mainSlot.chapter='Bholi'; mainSlot.subjectArea='Prose';
+  assert.match(C.assembleFinalSet(bp,wrong,fullSettings).errors.join('\n'),/outside the selected lessons/);
+  wrong=parsed.map(q=>({...q}));
+  wrong.find(q=>q.slot==='5:0:0').chapter='A Chapter Not Prescribed';
+  assert.match(C.assembleFinalSet(bp,wrong,fullSettings).errors.join('\n'),/does not match the selected setup/);
+});
+test('missing prescribed book or genre warns without substituting a main reader section',()=>{
+  const bp=C.buildChapterPreset('english',80,{...fullSettings,chapters:fullSyllabus.filter(ch=>C.class10LiteratureArea(ch)!=='Supplementary')});
+  assert.match(bp.englishIssues.join('\n'),/Footprints Without Feet/);
+  assert.equal(bp.rows[8].area,'Supplementary');
+  assert.equal(bp.rows[10].area,'Supplementary');
+});
+test('custom papers and other coverage modes retain their explicit all-selected rule',()=>{
+  const bp=fullPreset();
+  const parsed=C.parseImport(importFixture(bp),fullSettings);
+  bp.custom=true;
+  assert.equal(C.samplesClass10English(bp),false);
+  assert.match(C.assembleFinalSet(bp,parsed,fullSettings).errors.join('\n'),/Chapter not represented/);
+});
+test('bank catalogue and solver keep First Flight, Footprints and writing groups separate',()=>{
+  const bp=fullPreset();
+  const parsed=C.parseImport(importFixture(bp),fullSettings);
+  for (const q of parsed.filter(q=>q.englishSection==='Reading')) {
+    q.modelType = q.chapter;
+    q.family = C.family(q.modelType);
+  }
+  const cat=C.englishBankCatalogue(parsed,fullSettings);
+  assert.ok(cat.groups.Supplementary.includes('A Triumph of Surgery'));
+  const bankSettings={...fullSettings,source:'Question Bank',englishBank:cat};
+  const bankBP=C.buildChapterPreset('english',80,bankSettings);
+  assert.deepEqual(plain(bankBP.englishIssues),[]);
+  assert.deepEqual(plain(bankBP.rows[3].allowedFormats),['Formal Letter']);
+  assert.deepEqual(plain(bankBP.rows[4].allowedFormats),['Analytical Paragraph']);
+  assert.deepEqual(plain(C.solve(bankBP,parsed,bankSettings).errors),[]);
+});
+test('full-syllabus prompt states the sampling exception and exact book pools',()=>{
+  const bp=fullPreset();
+  const start=html.indexOf('  function promptText() {');
+  const end=html.indexOf('  /* CBSE Word/PDF source selector.',start);
+  const context={
+    C,window:{SciMentraSVG:{rules:''}},
+    setupSnapshot:()=>({class:'10th Class',examName:'PRE-BOARD EXAMINATION',time:180,date:'',subjects:[{subject:'English',variant:'english',marks:80,chapters:fullSyllabus,blueprint:bp,strictModels:true}]}),
+    __scEnglishResearchRules:()=>'',__scIsCbseScienceSubject:()=>false,__scIsSocialSubject:()=>false
+  };
+  vm.createContext(context);const prompt=vm.runInContext(html.slice(start,end)+'\npromptText();',context);
+  assert.match(prompt,/COVERAGE POLICY: CLASS X ENGLISH BOARD SYLLABUS SAMPLING/);
+  assert.match(prompt,/FIRST FLIGHT PROSE\/PLAY: A Letter to God/);
+  assert.match(prompt,/FOOTPRINTS WITHOUT FEET: A Triumph of Surgery/);
+  assert.match(prompt,/not a requirement to include all lessons in one paper/);
+  assert.match(prompt,/Chapter: Discursive Passage/);
+  assert.match(prompt,/Chapter: Case-based Factual Passage/);
+  assert.equal(prompt.split('\n').filter(line=>/^Q\d+:/.test(line)&&line.includes('[Subject: English]')).length,34);
 });

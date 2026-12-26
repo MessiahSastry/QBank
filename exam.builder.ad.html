@@ -9141,7 +9141,7 @@ Internal OR alternatives must count only once toward the attempted paper marks.
 7. QUALITY VERIFICATION
 Before output, verify:
 - Correct textbook and lesson
-- Complete and balanced chapter coverage
+- Balanced chapter coverage according to the selected blueprint's stated coverage or syllabus-sampling policy
 - Accuracy of every question
 - Correct answers and plausible MCQ distractors
 - Appropriate question type and marks
@@ -12524,16 +12524,48 @@ if (cleanedErrors.length) {
     return { groups, counts, topicCounts, formatCounts, readingKinds, literaryAreas, excluded };
   }
 
-  // English school syllabus classification. Manual Area mapping takes priority.
-  // Do not confuse literary titles such as "A Letter to God" with writing topics.
-  function englishSyllabusTopics(chapters = [], chapterAreas = {}) {
+  // CBSE Class X English Language and Literature (184), 2026–27.
+  // Keep official book categories distinct; labels remain exactly as selected.
+  const CLASS10_ENGLISH_AREAS = {
+    Prose: ['A Letter to God', 'Nelson Mandela - Long Walk to Freedom',
+      'Stories About Flying', 'Two Stories About Flying', 'His First Flight',
+      'The Black Aeroplane', 'Black Aeroplane', 'From the Diary of Anne Frank',
+      'Glimpses of India', 'A Baker from Goa', 'Coorg', 'Tea from Assam',
+      'Mijbil the Otter', 'Madam Rides the Bus', 'The Sermon at Benares'],
+    Drama: ['The Proposal', 'The Proposal (Play)'],
+    Poetry: ['Dust of Snow', 'Fire and Ice', 'A Tiger in the Zoo',
+      'How to Tell Wild Animals', 'The Ball Poem', 'Amanda!', 'The Trees',
+      'Trees', 'Fog', 'The Tale of Custard the Dragon', 'For Anne Gregory'],
+    Supplementary: ['A Triumph of Surgery', "The Thief's Story",
+      'The Midnight Visitor', 'A Question of Trust', 'Footprints Without Feet',
+      'The Making of a Scientist', 'The Necklace', 'Bholi', 'The Book that Saved the Earth']
+  };
+  const class10LiteratureKey = value => key(value)
+    .replace(/[’‘']/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  function class10LiteratureArea(title) {
+    const label = class10LiteratureKey(title);
+    for (const [domain, titles] of Object.entries(CLASS10_ENGLISH_AREAS)) {
+      if (titles.some(name => class10LiteratureKey(name) === label)) return domain;
+    }
+    // Combined textbook units may include their story/part titles in parentheses.
+    if (/^(?:two )?stories about flying\b|^glimpses of india\b/.test(label)) return 'Prose';
+    return '';
+  }
+  function samplesClass10English(bp) {
+    return bp?.class10EnglishSampling === true && !bp.custom;
+  }
+
+  // English school syllabus classification. Known Class X literature uses
+  // its prescribed book area; manual area mapping remains available otherwise.
+  function englishSyllabusTopics(chapters = [], chapterAreas = {}, grade = 0) {
     const groups = { Grammar: [], Writing: [], Reading: [], Prose: [], Poetry: [], Drama: [], Supplementary: [], Literature: [] };
     const grammar = /^(?:tense(?:s)?|modal(?:s)?|article(?:s)?|determiner(?:s)?|preposition(?:s)?|conjunction(?:s)?|clause(?:s)?|gap[ -]?fill(?:ing)?|sentence (?:rearrangement|transformation|correction|structure)|subject[ -]?verb (?:agreement|concord)|active (?:and|&) passive|passive voice|voice change|voice|direct (?:and|&) indirect|reported speech|narration|editing|omission|error correction|verb forms?|auxiliar(?:y|ies)|parts of speech|nouns?|pronouns?|adjectives?|adverbs?|punctuation|non[ -]?finites?|conditionals?|transformation of sentences?)\b/i;
     const writing = /^(?:writing skills?|formal letters?(?: writing)?|informal letters?(?: writing)?|letters? writing|complaint letters?|letters? of complaint|letters? to (?:the )?editor|application writing|notice(?: writing)?|message(?: writing)?|poster(?: writing)?|classified advertis(?:ement|ing)(?: writing)?|advertis(?:ement|ing)(?: writing)?|speech(?: writing)?|debate(?: writing)?|story writing|diary entry|diary writing|article writing|report writing|paragraph writing|analytical paragraphs?|descriptive paragraphs?|email writing|e[ -]?mail writing|invitation(?:s)?(?: and replies)?|reply to invitation|bio[ -]?data(?: writing)?|job application(?: writing)?|essay writing|creative writing|note writing)\b/i;
     const reading = /^(?:unseen|reading comprehension|discursive passage|case[ -]?based factual passage|factual passage|note[ -]?making|summari[sz](?:ing|ation)|summary writing)\b/i;
     for (const ch of chapters) {
       const mapped = clean(chapterAreas[ch] || '');
-      let group = Object.keys(groups).find(g => key(g) === key(mapped));
+      let group = grade === 10 ? class10LiteratureArea(ch) : '';
+      if (!group) group = Object.keys(groups).find(g => key(g) === key(mapped));
       const label = key(ch);
       if (!group) group = grammar.test(label) ? 'Grammar' : writing.test(label) ? 'Writing' : reading.test(label) ? 'Reading' : 'Literature';
       if (!groups[group].includes(ch)) groups[group].push(ch);
@@ -12546,12 +12578,14 @@ if (cleanedErrors.length) {
     const bank = settings.englishBank || null;
     const topics = bankMode && bank
       ? clone(bank.groups)
-      : englishSyllabusTopics(settings.chapters || [], settings.chapterAreas || {});
+      : englishSyllabusTopics(settings.chapters || [], settings.chapterAreas || {}, grade);
     if (bankMode && bank) {
       if (Array.isArray(settings.englishGrammar)) topics.Grammar = topics.Grammar.filter(t => settings.englishGrammar.some(s => englishTopicKey(s) === englishTopicKey(t)));
       if (Array.isArray(settings.englishWriting)) topics.Writing = topics.Writing.filter(t => settings.englishWriting.some(s => englishFormatKey(s) === englishFormatKey(t)));
     }
     const issues = [];
+    const boardSampling = grade === 10 && marks === 80;
+    bp.class10EnglishSampling = boardSampling;
     if (bankMode && !bank) issues.push('Read the selected lessons from the Question Bank before building.');
     const a = 'Section A — Reading Skills', c = 'Section C — Literature Textbook';
 
@@ -12589,6 +12623,9 @@ if (cleanedErrors.length) {
     const noSupplementary = (grade >= 6 && grade <= 9) ||
       (topics.Supplementary.length === 0 && topics.Literature.length === 0);
     for (const r of bp.rows) {
+      // The 80-mark Class X board structure must never substitute one book
+      // or literary genre for another merely because a chapter was not selected.
+      if (boardSampling) continue;
       if (r.area === 'Supplementary' && noSupplementary) {
         r.area = 'Prose|Poetry|Drama|Literature';
         r.title = r.title.replace(/Supplementary|Snapshots/gi, 'Main reader additional');
@@ -12602,6 +12639,39 @@ if (cleanedErrors.length) {
       if (r.area === 'Prose|Drama' && !topics.Prose.length && !topics.Drama.length && !topics.Literature.length) {
         r.area = 'Poetry|Literature';
         r.title = 'Selected main-reader extract';
+      }
+    }
+    if (boardSampling) {
+      const main = [...topics.Prose, ...topics.Drama, ...topics.Poetry];
+      const prose = [...topics.Prose, ...topics.Drama];
+      if (!prose.length) issues.push('Class X board paper: select at least one First Flight prose/play lesson.');
+      if (!topics.Poetry.length) issues.push('Class X board paper: select at least one First Flight poem.');
+      if (!topics.Supplementary.length) issues.push('Class X board paper: select at least one Footprints Without Feet lesson.');
+      const allowedByRow = {
+        5: {title:'First Flight — prose/play extract', chapters:prose, area:'Prose|Drama'},
+        6: {title:'First Flight — poetry extract', chapters:topics.Poetry, area:'Poetry'},
+        7: {title:'First Flight — any 4 of 5', chapters:main, area:'Prose|Poetry|Drama'},
+        8: {title:'Footprints Without Feet — any 2 of 3', chapters:topics.Supplementary, area:'Supplementary'},
+        9: {title:'First Flight — long answer', chapters:main, area:'Prose|Poetry|Drama'},
+        10:{title:'Footprints Without Feet — long answer', chapters:topics.Supplementary, area:'Supplementary'}
+      };
+      for (const [index, config] of Object.entries(allowedByRow)) {
+        const r = bp.rows[index];
+        r.title = config.title;
+        r.area = config.area;
+        r.allowedChapters = config.chapters.slice();
+        r.generationRules = 'Sample only these exact selected lesson names: ' +
+          config.chapters.join('; ') +
+          '. Use distinct lessons where possible; maintain all prescribed marks and choices.';
+      }
+      // Reading is a skill, not a literature lesson. When the teacher has
+      // explicitly selected both unseen passage types, assign each to its slot.
+      if (!bankMode) {
+        const discursive = topics.Reading.find(t => /discursive/i.test(t));
+        const factual = topics.Reading.find(t => /factual|case[ -]?based|data/i.test(t));
+        if (discursive) bp.rows[0].fixedChapter = discursive;
+        if (factual) bp.rows[1].fixedChapter = factual;
+        bp.rows[0].readingKind = bp.rows[1].readingKind = 'Prose';
       }
     }
     if (grade >= 6 && grade <= 9 && topics.Supplementary.length) {
@@ -12620,24 +12690,24 @@ if (cleanedErrors.length) {
       // Class X (184): Q4 is a formal letter and Q5 an analytical paragraph.
       // Each has its own two independent alternatives; never rotate formats
       // across these two different question groups.
-      if (!bankMode && grade === 10 && marks === 80 && type === 'Writing') {
+      if (boardSampling && type === 'Writing') {
         const formal = names.filter(t => /^(?:formal letter\b|complaint letter\b|letter of complaint\b|letter to (?:the )?editor\b|letter$)/.test(englishFormatKey(t)));
         const analytical = names.filter(t => /^analytical paragraph\b/.test(englishFormatKey(t)));
         const unsupported = names.filter(t => !formal.includes(t) && !analytical.includes(t));
-        if (unsupported.length) issues.push(`Class 10 CBSE 80-mark writing requires formal letters and analytical paragraphs. These selected formats need a Custom Paper: ${unsupported.join('; ')}.`);
+        if (!bankMode && unsupported.length) issues.push(`Class 10 CBSE 80-mark writing requires formal letters and analytical paragraphs. These selected formats need a Custom Paper: ${unsupported.join('; ')}.`);
         for (const [index, eligible] of [formal, analytical].entries()) {
           const r = rows[index], label = index === 0 ? 'Formal letter' : 'Analytical paragraph';
           const count = r.count + r.orCount;
           if (!eligible.length) issues.push(`Class 10 CBSE: select at least one ${label.toLowerCase()} topic for Question ${index + 4}.`);
-          if (eligible.length > count) issues.push(`${label}: ${eligible.length} selected topics but only ${count} alternatives. Use a Custom Paper or reduce the selected topics; no topics will be silently omitted.`);
+          if (!bankMode && eligible.length > count) issues.push(`${label}: ${eligible.length} selected topics but only ${count} alternatives. Use a Custom Paper or reduce the selected topics; no topics will be silently omitted.`);
           r.title = `${label} — choose one of two`;
           r.englishSection = 'Writing';
           r.allowedFormats = eligible.slice();
-          r.slotChapters = eligible.length ? Array.from({length:count}, (_,i) => eligible[i % eligible.length]) : [];
+          r.slotChapters = !bankMode && eligible.length ? Array.from({length:count}, (_,i) => eligible[i % eligible.length]) : [];
           r.printInstruction = `Answer ANY ONE of the following two ${index === 0 ? 'formal-letter' : 'analytical-paragraph'} tasks, in 100–120 words:`;
           r.generationRules = index === 0
             ? 'Generate two independent five-mark formal-letter alternatives in 100–120 words each. Use the exact selected format named in each Chapter and Format tag. Each task must give a clear sender, recipient, purpose and sufficient context. Provide a complete model letter and marking guidance. Preserve both separate OR records.'
-            : 'Generate two independent five-mark analytical-paragraph alternatives in 100–120 words each. Both alternatives must be analytical paragraphs with different complete data, chart, graph, map, cue or other analytical stimuli. Render any table or chart as accurate SVG. Use the exact selected topic in Chapter and Format tags. Provide a complete model paragraph and marking guidance. Preserve both separate OR records.';
+            : 'Generate two independent five-mark analytical-paragraph alternatives in 100–120 words each. Both alternatives must be analytical paragraphs with different complete data, chart, graph, map, cue or other analytical stimuli. Provide any required chart, graph or map as an accurate separate PNG, with [Picture Needed: Yes]; do not use SVG for English. Use the exact selected topic in Chapter and Format tags. Provide a complete model paragraph and marking guidance. Preserve both separate OR records.';
         }
         continue;
       }
@@ -12683,7 +12753,11 @@ if (cleanedErrors.length) {
     bp.englishTopics = topics;
     bp.englishIssues = issues;
     bp.schoolAdaptation = true;
-        if (grade !== 11) {
+        if (boardSampling) {
+      bp.schoolAdaptation = false;
+      bp.note = 'CBSE Class X English Language and Literature (184): 80 marks, 20 Reading + 10 Grammar + 10 Writing + 40 Literature. Select the full syllabus; this board pattern samples literature rather than requiring every lesson in one paper.';
+      bp.source = sourceURL('english');
+    } else if (grade !== 11) {
       bp.note = `Class ${grade} SciMentra school English blueprint: preserve fixed section marks; select only taught grammar, writing and literature topics. No unsupported topics are inserted.`;
       bp.source = '';
     }
@@ -12962,11 +13036,18 @@ if (cleanedErrors.length) {
     const model = clean(q.modelType || q.questionModel || q.model || metaField(meta, 'Model'));
     const rawSection = clean(q.englishSection || metaField(meta, 'Section') || q.section || '');
     const section = ['Reading','Grammar','Writing','Literature'].find(s => key(s) === key(rawSection)) || '';
-    const qArea = area(q.subjectArea || q.area || metaField(meta, 'Area') ||
-      (['Reading','Grammar','Writing'].includes(section) ? section : '') ||
-      (['Reading','Grammar','Writing'].includes(qt) ? qt : '') || context.chapterAreas?.[q.chapter] || '');
-    const englishSection = section || (['Reading','Grammar','Writing'].includes(qArea) ? qArea : ['Prose','Poetry','Drama','Supplementary','Literature'].includes(qArea) ? 'Literature' : '');
     const chapter = clean(q.chapter || metaField(meta, 'Chapter') || context.chapter || '');
+    let qArea = area(q.subjectArea || q.area || metaField(meta, 'Area') ||
+      (['Reading','Grammar','Writing'].includes(section) ? section : '') ||
+      (['Reading','Grammar','Writing'].includes(qt) ? qt : '') || context.chapterAreas?.[chapter] || '');
+    const isClass10English =
+      /^english$/i.test(clean(q.subject || metaField(meta, 'Subject') || context.subject)) &&
+      Number(clean(q.class || metaField(meta, 'Class') || context.class).match(/\d+/)?.[0]) === 10;
+    if (isClass10English && (section === 'Literature' ||
+        !['Reading','Grammar','Writing'].includes(section || qArea || qt))) {
+      qArea = class10LiteratureArea(chapter) || qArea;
+    }
+    const englishSection = section || (['Reading','Grammar','Writing'].includes(qArea) ? qArea : ['Prose','Poetry','Drama','Supplementary','Literature'].includes(qArea) ? 'Literature' : '');
     const grammarTopic = clean(q.grammarTopic || q.topic || metaField(meta, 'Topic') ||
       (englishSection === 'Grammar' && /^(?:Grammar\s*[-:]|Tenses?$|Articles?$|Nouns?$|Pronouns?$|Adjectives?$|Adverbs?$|Prepositions?$|Conjunctions?$|Reported Speech$|Editing$|Omitting$)/i.test(chapter) ? chapter.replace(/^Grammar\s*[-:]\s*/i,'') : ''));
     const writingFormat = clean(q.writingFormat || metaField(meta, 'Format') ||
@@ -13113,6 +13194,7 @@ if (cleanedErrors.length) {
     if (q.deleted || q.marks !== r.marks || q._errors?.length) return false;
     const areas = r.area ? r.area.split('|') : [];
     if (areas.length && !areas.includes(q.subjectArea)) return false;
+    if (r.allowedChapters && !r.allowedChapters.some(ch => key(ch) === key(q.chapter))) return false;
     let okType = q.type === r.type;
     if (r.type === 'Grammar') okType = ['Grammar', MCQ, 'Fill in the Blanks', D, 'True / False'].includes(q.type) && q.subjectArea === 'Grammar';
     if (r.type === 'Writing') okType = ['Writing', D].includes(q.type) && q.subjectArea === 'Writing';
@@ -13249,7 +13331,7 @@ if (cleanedErrors.length) {
     }
     if (!best) return { errors: ['Overlapping requirements need more distinct questions. Add questions or explicitly edit the blueprint.'], shortages: rowsReport, excluded, rowsReport };
     const errors = [];
-    if (settings.requireCoverage !== false && best.missingChapters.length) errors.push(`Chapter coverage not achieved: ${best.missingChapters.join(', ')}. Add eligible questions or adjust the blueprint / chapter selection.`);
+    if (!samplesClass10English(bp) && settings.requireCoverage !== false && best.missingChapters.length) errors.push(`Chapter coverage not achieved: ${best.missingChapters.join(', ')}. Add eligible questions or adjust the blueprint / chapter selection.`);
     if (best.minCompetency < best.requiredCompetency) errors.push(`Confirmed competency-based marks can fall to ${best.minCompetency}/${bp.marks} after choices; ${best.requiredCompetency} are required. Classify suitable bank questions or adjust the target explicitly.`);
     return { ...best, errors, shortages: [], excluded, rowsReport, pool, slots };
   }
@@ -13342,6 +13424,7 @@ if (cleanedErrors.length) {
         }
 
         if (r.readingKind && q.readingKind !== r.readingKind) issues.push(`reading kind: expected ${r.readingKind}, found ${q.readingKind || 'missing'}`);
+        if (r.allowedChapters && !r.allowedChapters.some(ch => key(ch) === key(q.chapter))) issues.push('chapter is outside the selected lessons for this book or genre');
         if (r.allowedTopics && !r.allowedTopics.some(t => englishTopicKey(t) === englishTopicKey(q.grammarTopic))) issues.push(`grammar Topic is outside the selected bank topics`);
         if (r.allowedFormats && !r.allowedFormats.some(t => englishFormatKey(t) === englishFormatKey(q.writingFormat))) issues.push(`writing Format is outside the selected bank formats`);
         if (!patternMatches(q, r.pattern)) {
@@ -13370,12 +13453,12 @@ if (cleanedErrors.length) {
       return choices.length === 2 ? { text: '', marks: r.marks, alternatives: choices } : choices[0];
     }) }));
     const covered = new Set(assigned.map(q => q.chapter));
-    if (settings.requireCoverage !== false) for (const chapter of settings.chapters || []) if (!covered.has(chapter)) errors.push(`Chapter not represented: ${chapter}.`);
+    if (!samplesClass10English(bp) && settings.requireCoverage !== false) for (const chapter of settings.chapters || []) if (!covered.has(chapter)) errors.push(`Chapter not represented: ${chapter}.`);
     const minCompetency = competencyMinimum(rows);
     if (minCompetency < bp.marks * Number(settings.competencyMinimum || 0) / 100) errors.push('The final set does not meet the selected competency target after choices.');
     return { rows, minCompetency, errors, rowsReport: [], excluded: [] };
   }
-  root.SciMentraCBSE = { clone, key, type, area, family, normalize, normalPart, effectiveMarks, nodeErrors, patternMatches, compatible, fingerprint, allocateCounts, buildPreset, buildChapterPreset, validateBlueprint, planSlots, solve, competencyMinimum, parseImport, assembleFinalSet, TYPES, FAMILIES, VARIANTS, AREAS, sourceURL, englishBankCatalogue, englishTopicKey, englishFormatKey, importRecordHeader };
+  root.SciMentraCBSE = { clone, key, type, area, family, normalize, normalPart, effectiveMarks, nodeErrors, patternMatches, compatible, fingerprint, allocateCounts, buildPreset, buildChapterPreset, validateBlueprint, planSlots, solve, competencyMinimum, parseImport, assembleFinalSet, TYPES, FAMILIES, VARIANTS, AREAS, sourceURL, englishBankCatalogue, englishTopicKey, englishFormatKey, importRecordHeader, class10LiteratureArea, samplesClass10English };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.SciMentraCBSE;
 })(typeof window === 'undefined' ? globalThis : window);
 
@@ -14157,7 +14240,13 @@ ${records.join('\n\n')}`;
 
   function englishBankPanel(cfg, sIdx) {
     const issues = cfg.blueprint.englishIssues || [];
-    if (getSourceTypeGlobal() !== 'Question Bank') return `<div class="cb-notice ${issues.length ? 'cb-error' : 'cb-good'}"><b>English syllabus coverage</b><br>Grammar: ${(cfg.blueprint.englishTopics?.Grammar || []).length} topic(s) · Writing: ${(cfg.blueprint.englishTopics?.Writing || []).length} format(s).<br>${issues.length ? issues.map(escape).join('<br>') : 'The selected topics and the import blueprint are ready.'}</div>`;
+    if (getSourceTypeGlobal() !== 'Question Bank') {
+      const groups = cfg.blueprint.englishTopics || {};
+      const categories = C.samplesClass10English(cfg.blueprint)
+        ? `<br>First Flight prose/play: ${(groups.Prose || []).length + (groups.Drama || []).length} · Poetry: ${(groups.Poetry || []).length} · Footprints Without Feet: ${(groups.Supplementary || []).length}.<br>Literature is sampled across the selected syllabus; the 80-mark board structure is fixed.`
+        : '';
+      return `<div class="cb-notice ${issues.length ? 'cb-error' : 'cb-good'}"><b>English syllabus coverage</b><br>Grammar: ${(groups.Grammar || []).length} topic(s) · Writing: ${(groups.Writing || []).length} format(s).${categories}<br>${issues.length ? issues.map(escape).join('<br>') : 'The selected topics and the import blueprint are ready.'}</div>`;
+    }
     if (cfg.englishLoadingKey) return '<p class="cb-notice" role="status">Reading saved English questions from the selected lessons…</p>';
     if (cfg.englishError) return `<div class="cb-notice cb-error" role="alert">Could not read the bank: ${escape(cfg.englishError)}<br><button type="button" class="cb-button cb-refresh-english">Try again</button></div>`;
     const bank = cfg.englishBank;
@@ -14227,7 +14316,7 @@ ${records.join('\n\n')}`;
       const chapters = index < 0 ? [] : selectedChapters(index);
       const grade = getSelectedClass();
             const signature = JSON.stringify([
-        'english-blueprint-2026-11-30',
+        'english-blueprint-2026-12-26-board-sampling',
         grade,
         cfg.marks,
         chapters,
@@ -14252,6 +14341,15 @@ ${records.join('\n\n')}`;
         });
         cfg.englishSignature = signature;
       }
+    }
+    if (C.samplesClass10English(cfg.blueprint)) {
+      if (!Object.hasOwn(cfg, '_coverageBeforeBoardSampling')) {
+        cfg._coverageBeforeBoardSampling = cfg.requireCoverage;
+      }
+      cfg.requireCoverage = false;
+    } else if (Object.hasOwn(cfg, '_coverageBeforeBoardSampling')) {
+      cfg.requireCoverage = cfg._coverageBeforeBoardSampling;
+      delete cfg._coverageBeforeBoardSampling;
     }
     if (['science', 'social'].includes(cfg.variant) && !cfg.blueprint.custom && !cfg.blueprint.chapterScoped) {
       cfg.blueprint = C.buildChapterPreset(cfg.variant, cfg.marks, { class: getSelectedClass(), includeMaps: cfg.includeMaps !== false });
@@ -14282,14 +14380,16 @@ ${records.join('\n\n')}`;
         loadEnglishBank(sIdx).catch(() => {});
       }
     }
-    const variants = C.VARIANTS[subject] || [['custom', 'School-defined Custom blueprint']];
+    const variants = (C.VARIANTS[subject] || [['custom', 'School-defined Custom blueprint']]).map(([v, label]) =>
+      v === 'english' && /^10th Class$/.test(getSelectedClass())
+        ? [v, 'English Language and Literature (184)'] : [v, label]);
            const choices =
       ['physics', 'chemistry', 'biology', 'geography'].includes(cfg.variant)
         ? [20, 40, 70]
         : [20, 40, ...(cfg.variant === 'computer' ? [50] : []), 80];
     const rows = cfg.blueprint.rows;
     list.innerHTML = `${cbChapterNotice}<div class="cb-flex"><label>Reference course<select class="cb-variant">${variants.map(([v, l]) => option(v, l, cfg.variant)).join('')}</select></label>
-            <label>Available Blueprint<select class="cb-size">${choices.map(n => option(n, `${n}-mark school blueprint`, cfg.marks)).join('')}${option('custom', 'Custom Paper', cfg.blueprint.custom ? 'custom' : cfg.marks)}</select></label>
+            <label>Available Blueprint<select class="cb-size">${choices.map(n => option(n, n === 80 && cfg.variant === 'english' && /^10th Class$/.test(getSelectedClass()) ? '80-mark CBSE board blueprint' : `${n}-mark school blueprint`, cfg.marks)).join('')}${option('custom', 'Custom Paper', cfg.blueprint.custom ? 'custom' : cfg.marks)}</select></label>
       ${cfg.variant === 'english' && cfg.marks === 40 && !cfg.blueprint.custom ? `<label>Reading set<select class="cb-reading-kind">${option('Prose', 'Unseen prose — 10 marks', cfg.englishReadingKind || 'Prose')}${option('Poetry', 'Unseen poetry — 10 marks', cfg.englishReadingKind || 'Prose')}</select></label>` : ''}
       <button type="button" class="cb-button cb-custom">Edit as Custom Paper</button>
       <button type="button" class="cb-button cb-bank">Check bank & classify</button></div>
@@ -14305,7 +14405,7 @@ ${records.join('\n\n')}`;
       <details class="cb-details"><summary>Model balance and competency target${cfg.blueprint.rows.some(r => r.area) ? ' · Chapter mapping' : ''}</summary>
         <p class="cb-muted">Model-family targets below are editable school selection rules. Competency is tracked separately from the question model. Untagged questions are not counted as confirmed competency-based questions.</p>
         <label class="cb-check"><input type="checkbox" class="cb-strict" ${cfg.strictModels ? 'checked' : ''}> Enforce the displayed model-family counts</label>
-        <label class="cb-check"><input type="checkbox" class="cb-coverage" ${cfg.requireCoverage ? 'checked' : ''}> Include every selected chapter in the printed paper</label>
+        <label class="cb-check"><input type="checkbox" class="cb-coverage" ${cfg.requireCoverage ? 'checked' : ''} ${C.samplesClass10English(cfg.blueprint) ? 'disabled' : ''}> ${C.samplesClass10English(cfg.blueprint) ? 'Sample from selected literature (official Class X board pattern; not every lesson)' : 'Include every selected chapter in the printed paper'}</label>
         <label>Minimum confirmed competency-based marks (%) <input type="number" min="0" max="100" step="1" class="cb-competency" value="${cfg.competencyMinimum}"></label>
         <p class="cb-muted">0 means report only. A positive target is checked against the minimum attainable after OR and Attempt Any choices.</p>
         <div class="cb-model-summary">${rows.map(r => `<p><b>${escape(r.title)}:</b> ${escape(Object.entries(C.allocateCounts(r.count, r.models)).map(([k, v]) => `${k}: ${v}`).join(' · '))}${r.orCount ? '; each OR alternative matches its slot’s model family' : ''}</p>`).join('')}</div>
@@ -14376,7 +14476,10 @@ ${records.join('\n\n')}`;
       ? (C.AREAS[cfg.variant] || []).filter(a => cfg.variant !== 'english' || grade > 9 || a !== 'Supplementary')
       : [];
     const chapters = selectedChapters(sIdx);
-    host.innerHTML = !areas.length ? '' : `<h4>Map selected chapters to subject areas</h4><p class="cb-muted">A question’s own Area tag takes priority. For an integrated chapter, classify individual questions using “Check bank & classify”.</p>${chapters.map(ch => `<label>${escape(ch)}<select data-cb-chapter="${escape(ch)}">${option('', 'Use question Area tags', cfg.chapterAreas[ch] || '')}${areas.map(a => option(a, a, cfg.chapterAreas[ch])).join('')}</select></label>`).join('') || '<p>Select chapters above to map them here.</p>'}`;
+    host.innerHTML = !areas.length ? '' : `<h4>Map selected chapters to subject areas</h4><p class="cb-muted">A question’s own Area tag takes priority. For an integrated chapter, classify individual questions using “Check bank & classify”.</p>${chapters.map(ch => {
+        const official = C.samplesClass10English(cfg.blueprint) ? C.class10LiteratureArea(ch) : '';
+        return `<label>${escape(ch)}<select data-cb-chapter="${escape(ch)}" ${official ? 'disabled' : ''}>${option('', 'Use question Area tags', official || cfg.chapterAreas[ch] || '')}${areas.map(a => option(a, a, official || cfg.chapterAreas[ch])).join('')}</select></label>`;
+      }).join('') || '<p>Select chapters above to map them here.</p>'}`;
     $$('select[data-cb-chapter]', host).forEach(sel => sel.onchange = () => {
       cfg.chapterAreas[sel.dataset.cbChapter] = sel.value;
       if (cfg.variant === 'english' && !cfg.blueprint.custom) renderSubject(sIdx);
@@ -14663,7 +14766,7 @@ ${records.join('\n\n')}`;
           ? C.solve(cfg.blueprint, pool, { ...cfg, board: 'CBSE', chapters: cfg.chapters })
           : C.assembleFinalSet(cfg.blueprint, pool, {
               ...cfg, board: 'CBSE', chapters: cfg.chapters,
-              requireCoverage: cfg.variant === 'english' ? true : false
+              requireCoverage: cfg.variant === 'english' ? cfg.requireCoverage !== false && !C.samplesClass10English(cfg.blueprint) : false
             });
         reports.push({ subject: cfg.subject, ...result });
         failures.push(...result.errors.map(e => `${cfg.subject}: ${e}`));
@@ -14694,7 +14797,7 @@ ${records.join('\n\n')}`;
         });
         return `${r.section} — ${r.title}\nType: ${r.type}; marks each: ${r.marks}; import items: ${r.count}; printed main questions: ${r.grouped || r.attempt < r.count ? 1 : r.count}; attempt: ${r.attempt}; extra OR records: ${r.orCount}; counted marks: ${r.attempt * r.marks}.\n${r.pattern ? `Subpart pattern: ${r.pattern.map((p, i) => `${i + 1}: ${p.any ? `attempt any ${p.any} of ${p.count}, ${p.marks} mark(s) each` : `${p.marks} mark(s)${ p.alternatives > 1 ? ` with ${p.alternatives} total choices (including the first choice; answer only one)` : ''}`}`).join('; ')}.\n` : ''}${r.modelFilter ? `Required model: ${r.modelFilter}.\n` : ''}${r.printInstruction ? `Printed instruction: ${r.printInstruction}\n` : ''}${r.generationRules ? `Question styles: ${r.generationRules}\n` : ''}Required import records in this order:\n${records.join('\n')}`;
       }).join('\n\n');
-      return `SUBJECT: ${cfg.subject}\nCLASS: ${snapshot.class}\nSELECTED CHAPTERS: ${cfg.chapters.join('; ')}\n${cfg.variant === 'english' ? `SELECTED GRAMMAR TOPICS: ${(cfg.blueprint.englishTopics?.Grammar || []).join('; ') || 'None'}\nSELECTED WRITING FORMATS: ${(cfg.blueprint.englishTopics?.Writing || []).join('; ') || 'None'}\nSCHOOL BLUEPRINT: Fixed section marks. ${cfg.blueprint.bankLessonLinked ? 'Preserve the literature lesson in Chapter and the exact eligible Topic or Format in separate tags.' : 'Exact Chapter topic in every grammar/writing record is mandatory.'}\n` : ''}SUBJECT MARKS: ${cfg.marks}\nMinimum confirmed competency-based marks: ${cfg.competencyMinimum || 0}% after OR/Attempt Any choices.\n${rows}`;
+      return `SUBJECT: ${cfg.subject}\nCLASS: ${snapshot.class}\nSELECTED CHAPTERS: ${cfg.chapters.join('; ')}\n${cfg.variant === 'english' ? `SELECTED GRAMMAR TOPICS: ${(cfg.blueprint.englishTopics?.Grammar || []).join('; ') || 'None'}\nSELECTED WRITING FORMATS: ${(cfg.blueprint.englishTopics?.Writing || []).join('; ') || 'None'}\nSCHOOL BLUEPRINT: Fixed section marks. ${cfg.blueprint.bankLessonLinked ? 'Preserve the literature lesson in Chapter and the exact eligible Topic or Format in separate tags.' : 'Exact Chapter topic in every grammar/writing record is mandatory.'}\n${C.samplesClass10English(cfg.blueprint) ? `COVERAGE POLICY: CLASS X ENGLISH BOARD SYLLABUS SAMPLING. The selected literature lessons are the eligible syllabus, not a requirement to include all lessons in one paper. Preserve 11 printed questions, 34 import records, 80 marks, both unseen passages and all fixed Grammar/Writing slots. Sample broadly without repetition; use the exact book/genre indicated in each row.\nFIRST FLIGHT PROSE/PLAY: ${[...(cfg.blueprint.englishTopics?.Prose || []), ...(cfg.blueprint.englishTopics?.Drama || [])].join('; ')}\nFIRST FLIGHT POETRY: ${(cfg.blueprint.englishTopics?.Poetry || []).join('; ')}\nFOOTPRINTS WITHOUT FEET: ${(cfg.blueprint.englishTopics?.Supplementary || []).join('; ')}\n` : ''}` : ''}SUBJECT MARKS: ${cfg.marks}\nMinimum confirmed competency-based marks: ${cfg.competencyMinimum || 0}% after OR/Attempt Any choices.\n${rows}`;
     }).join('\n\n');
     return `You are generating an examination question set for the SciMentra Exam Builder.
 Generate questions and answers only. The Builder handles the question-paper layout, sections, final numbering and printing. Q headers below identify import records, not final printed question numbers. Preserve separate records for every Grammar item, Attempt Any item and independent OR alternative. Keep the specified headers and Slot tags; the Builder groups and renumbers them for printing. Do not copy blueprint titles or printed instructions into the question body; the Builder adds them.
@@ -14713,7 +14816,9 @@ ${snapshot.subjects.some(s => s.variant === 'english')
   ? `ENGLISH COURSE: ${Number(snapshot.class.match(/\d+/)?.[0] || 0) >= 11
       ? 'English Core (301), SciMentra school-adapted paper'
       : Number(snapshot.class.match(/\d+/)?.[0] || 0) >= 9
-        ? 'English Language and Literature (184), SciMentra school-adapted paper'
+        ? (snapshot.subjects.some(s => s.variant === 'english' && C.samplesClass10English(s.blueprint))
+          ? 'English Language and Literature (184), official Class X 80-mark board-paper pattern'
+          : 'English Language and Literature (184), SciMentra school-adapted paper')
         : 'SciMentra school English, class-appropriate syllabus'}.\nUse only the selected syllabus topics.\n`
   : ''}
 
@@ -14814,11 +14919,11 @@ MANDATORY SUBQUESTION PATTERN COMPLIANCE — ALL CLASSES AND SUBJECTS
 
 MANDATORY SYLLABUS COVERAGE — ALL CLASSES AND SUBJECTS
 
-- Every selected syllabus chapter, lesson and topic must be represented in the examination.
-- Apply this rule to every class, board, subject and examination.
+- Every selected syllabus chapter, lesson and topic must be represented EXCEPT for a subject explicitly marked CLASS X ENGLISH BOARD SYLLABUS SAMPLING. For that subject, select literature across the prescribed book/genre pools; not every lesson needs to appear in a single paper.
+- Apply the coverage policy stated for each subject; fixed Class X English board sampling is the explicit exception.
 - Before generating questions, prepare an internal coverage checklist of all selected chapters and topics.
 - Distribute questions across the selected syllabus without unnecessary repetition.
-- Every selected topic must appear in at least one main question, subquestion, Attempt Any item or internal OR alternative.
+- For full-coverage subjects, every selected topic must appear in at least one question or choice. For Class X English board sampling, use the prescribed fixed Grammar, Writing and Reading groups and sample from the selected literature only.
 - Internal OR alternatives should preferably cover different selected chapters, concepts, skills or writing formats instead of repeating similar questions.
 - All OR alternatives must retain the specified marks, compatible question type, required model family and appropriate difficulty.
 - For language subjects, follow the selected board's prescribed writing categories and internal-choice structure.
@@ -14837,9 +14942,9 @@ MANDATORY SYLLABUS COVERAGE — ALL CLASSES AND SUBJECTS
 - Preserve the examination's original maximum marks, attempted marks, question-record count, section structure, Slot tags and internal-choice count.
 - Do not create additional question records merely to cover extra topics.
 - Do not introduce unselected chapters or topics.
-- Before producing the draft, check that every selected syllabus topic is represented.
-- During RECHECK, verify complete syllabus coverage, answers, difficulty, marks and internal choices.
-- If the selected blueprint cannot accommodate all topics without violating its compulsory structure, clearly report the conflict during draft review instead of silently omitting topics.
+- Before producing the draft, check that the subject-specific coverage policy is satisfied.
+- During RECHECK, verify the required coverage or sampling policy, answers, difficulty, marks and internal choices.
+- For full-coverage subjects only, report any coverage conflict. For Class X English board sampling, untested literature lessons are expected; do not change the blueprint to fit them all.
 - Do not claim complete coverage unless every selected topic is actually represented.
 
 QUESTION STEM LENGTH — ALL SUBJECTS
@@ -14944,7 +15049,7 @@ These rules apply ONLY to CBSE Classes 11 and 12 Physics and Chemistry 5-mark qu
 - The 20-mark and 40-mark subject blueprints are school adaptations.
 - Never use Class 10 Science questions, chapter allocations or its 80-mark board-paper structure for Classes 11 or 12.
 - Do not mix Physics, Chemistry and Biology into a single senior-secondary Science paper.
-- Cover every selected chapter. Science Classes 6–8 are integrated. Science Classes 9–10 use ordered Biology, Chemistry and Physics sections when the selected blueprint requires them. If a selected-chapter test lacks a required branch, report the incompatible full-branch preset and request a Custom Paper blueprint; do not invent content. For Classes 6–8, Social Science remains integrated without compulsory branch sections. For Classes 9–10, follow Section A – History, Section B – Geography, Section C – Political Science and Section D – Economics when using the four-section blueprint. Class 9 uses this format as a school adaptation. Generate questions only from selected chapters. If a partial-syllabus examination cannot support all four sections, use a compatible Custom Paper blueprint. For Classes 11–12, History, Geography, Political Science and Economics are separate subjects with their own CBSE blueprints.
+- Respect the stated subject-specific coverage policy. Science Classes 6–8 are integrated. Science Classes 9–10 use ordered Biology, Chemistry and Physics sections when the selected blueprint requires them. If a selected-chapter test lacks a required branch, report the incompatible full-branch preset and request a Custom Paper blueprint; do not invent content. For Classes 6–8, Social Science remains integrated without compulsory branch sections. For Classes 9–10, follow Section A – History, Section B – Geography, Section C – Political Science and Section D – Economics when using the four-section blueprint. Class 9 uses this format as a school adaptation. Generate questions only from selected chapters. If a partial-syllabus examination cannot support all four sections, use a compatible Custom Paper blueprint. For Classes 11–12, History, Geography, Political Science and Economics are separate subjects with their own CBSE blueprints.
 - Generate exactly the listed Q1–Q${questionNumber} records in order, including the independent OR alternatives. Preserve every Slot tag exactly. Slot tags restart for each subject and identify placement in the Builder; do not print them inside question text.
 - Each listed OR record is a complete independent question of the required marks and model family. Keep OR choices inside a case/reading passage as subquestions of that SAME record.
 - Replace each Chapter placeholder with an EXACT selected chapter name. Preserve subject and class names. Give meaningful models (e.g. Direct Concept, Application, Analyse, Give Reasons, Inference), matching each required model family. Do not use Level 1/2/3 labels.
