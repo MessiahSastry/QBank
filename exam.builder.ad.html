@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="exam-session.js?v=20261226-storage"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -1293,8 +1294,7 @@ VISUAL QUESTION QUALITY
   function openPaper(source, preview = false) {
     const paper = toReviewPaper(source);
 
-    sessionStorage.setItem('examPaper', JSON.stringify(paper));
-    sessionStorage.setItem('finalExamData', JSON.stringify(paper));
+    window.SciMentraExamSession.write(paper);
 
     location.href = preview
       ? 'exam-preview.html'
@@ -2263,8 +2263,7 @@ tr, td, th {
 
           await store('readwrite', records => records.put(copy(exam)));
 
-          sessionStorage.setItem('examPaper', JSON.stringify(exam));
-          sessionStorage.setItem('finalExamData', JSON.stringify(exam));
+          window.SciMentraExamSession.write(exam);
 
          alert('Paper saved to Firestore. Open My Papers in Exam Builder.');
         } catch (error) {
@@ -11742,7 +11741,7 @@ if (cleanedErrors.length) {
                     console.warn('final cleanup error:', e);
                 }
 
-                sessionStorage.setItem('examPaper', JSON.stringify(finalPaper));
+                window.SciMentraExamSession.write(finalPaper);
                 window.location.href = 'exam-review.html';
 
             } catch (err) {

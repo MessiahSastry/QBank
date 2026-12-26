@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="exam-session.js?v=20261226-storage"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
@@ -3025,7 +3026,7 @@ if (cleanedErrors.length) {
                     console.warn('final cleanup error:', e);
                 }
 
-                sessionStorage.setItem('examPaper', JSON.stringify(finalPaper));
+                window.SciMentraExamSession.write(finalPaper);
                 window.location.href = 'exam-review.html';
 
             } catch (err) {

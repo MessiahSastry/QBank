@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="exam-session.js?v=20261226-storage"></script>
  <script>
   window.MathJax = {
     tex: {
@@ -911,8 +912,7 @@
   function openPaper(source, preview = false) {
     const paper = toReviewPaper(source);
 
-    sessionStorage.setItem('examPaper', JSON.stringify(paper));
-    sessionStorage.setItem('finalExamData', JSON.stringify(paper));
+    window.SciMentraExamSession.write(paper);
 
     location.href = preview
       ? 'exam-preview.html'
@@ -1283,7 +1283,7 @@
         ?.addEventListener('click', event => {
           event.preventDefault();
           event.stopImmediatePropagation();
-          saveEdits(false);
+          if (!saveEdits(false)) return;
           downloadReport(getExamPaper(), false);
         }, true);
     }
@@ -1324,8 +1324,7 @@
 
           await store('readwrite', records => records.put(copy(exam)));
 
-          sessionStorage.setItem('examPaper', JSON.stringify(exam));
-          sessionStorage.setItem('finalExamData', JSON.stringify(exam));
+          window.SciMentraExamSession.write(exam);
 
           alert('Paper saved in this browser. Open My Papers in Exam Builder to synchronize it to your cloud account.');
         } catch (error) {
@@ -1393,9 +1392,7 @@
 }
     function getExamPaper() {
     try {
-      const paper = JSON.parse(
-        sessionStorage.getItem("examPaper") || "null"
-      );
+      const paper = window.SciMentraExamSession.read();
 
       const source = paper?._cbseBlueprintSource;
 
@@ -1452,9 +1449,7 @@
     }
   }
    function setExamPaper(paper) {
-    const serialized = JSON.stringify(paper);
-    sessionStorage.setItem("examPaper", serialized);
-    sessionStorage.setItem("finalExamData", serialized);
+    window.SciMentraExamSession.write(paper);
   }
 
 function __erIsParagraphBasedQuestion(q = {}) {
@@ -3700,7 +3695,7 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
 
 
       // helpers
-      function getPaper(){ try { return JSON.parse(sessionStorage.getItem("examPaper")||"null"); } catch { return null; } }
+      function getPaper(){ try { return window.SciMentraExamSession.read(); } catch { return null; } }
       function setPaper(p){ setExamPaper(p); }
       function getQ(){
         const [si, se, qi] = qkey.split('|').map(Number);
@@ -3785,7 +3780,10 @@ area.querySelectorAll('.num-questions, .marks-per-question').forEach(el => {
         }
         if (file.size > 20*1024*1024) { alert('Max 20 MB'); return; }
         const reader = new FileReader();
-        reader.onload = () => setImg(reader.result);
+        reader.onload = () => {
+          try { setImg(reader.result); }
+          catch (error) { console.error('Image save failed:', error); alert(error.message); }
+        };
         reader.onerror = () => alert('Could not read this image. Please choose it again.');
         reader.readAsDataURL(file);
       }
@@ -3912,8 +3910,9 @@ area.querySelectorAll('[contenteditable]').forEach(el => {
 });
 }
 function saveEdits(showAlert = true) {
+  try {
   const paper = getExamPaper();
-  if (!paper) return;
+  if (!paper) { if (showAlert) alert("No exam paper found."); return false; }
   // Section names
   document.querySelectorAll('.section-header').forEach(sec => {
     const subjIdx = +sec.dataset.subject, secIdx = +sec.dataset.section;
@@ -4307,6 +4306,12 @@ if (optNodes && optNodes.length === 4) {
   });
   setExamPaper(paper);
     if (showAlert) alert('Changes saved!');
+  return true;
+  } catch (error) {
+    console.error('Could not save exam changes:', error);
+    alert('Could not save changes: ' + error.message);
+    return false;
+  }
 }
 
   // Strip obsolete verdicts referring to a shuffled answer-choice letter.
@@ -4364,7 +4369,7 @@ async function shuffleQuestionsInExamPaper() {
  if(!eligible.length){alert('There are no sections with two or more questions to shuffle.');return;}
  const ok=await sciMentraConfirm('Shuffle question order within each section? OR alternatives and passage sub-questions will remain grouped.');
  if(!ok)return;
- saveEdits(false);
+ if (!saveEdits(false)) return;
  const paper=getExamPaper();
  if(!paper)return;
  let changed=0,sectionsChanged=0;
@@ -4404,7 +4409,7 @@ async function shuffleMcqOptionsInExamPaper(){
  if(!current){alert('No exam paper found!');return;}
  const ok=await sciMentraConfirm('Shuffle MCQ options? Correct answer letters will be updated automatically.');
  if(!ok)return;
- saveEdits(false);
+ if (!saveEdits(false)) return;
  const paper=getExamPaper();
  if(!paper)return;
  let changed=0,skipped=0;
@@ -4680,7 +4685,7 @@ function __bpNumber(value) {
 }
 
 function downloadBlueprintPdf() {
-  saveEdits(false);
+  if (!saveEdits(false)) return;
 
   const paper = getExamPaper();
 
@@ -5106,7 +5111,7 @@ document.getElementById('download-blueprint-btn').onclick = function(e) {
 };
 
 document.getElementById('preview-btn').onclick = async function() {
-  saveEdits();
+  if (!saveEdits(false)) return;
   const paper = getExamPaper();
 
   if (!paper) {
@@ -5145,9 +5150,13 @@ paper.schoolName = schoolNames[0]; // for preview page compatibility
   const qrValue = String(qrChoice || '').trim().toLowerCase();
   paper.includeQrInPrint = ['yes', 'y', 'true', '1'].includes(qrValue);
 
-  sessionStorage.setItem('examPaper', JSON.stringify(paper));
-  sessionStorage.setItem('finalExamData', JSON.stringify(paper));
-  window.location.href = 'exam-preview.html';
+  try {
+    window.SciMentraExamSession.write(paper);
+    window.location.href = 'exam-preview.html';
+  } catch (error) {
+    console.error('Could not open exam preview:', error);
+    alert('Could not open preview: ' + error.message);
+  }
 };
 // --- Add this code at the end of your <script> ---
 document.getElementById('randomize-numbers-btn').onclick = async function() {
@@ -5190,7 +5199,7 @@ document.getElementById('randomize-numbers-btn').onclick = async function() {
   }
 
   // Fresh session
-  saveEdits();
+  if (!saveEdits()) return;
   const paper = getExamPaper();
   if (!paper) { alert('No exam paper found!'); return; }
 
@@ -5753,14 +5762,6 @@ try {
   }
 
   setExamPaper(paper);
-
-  // Keep preview and QR answer-key data synchronized
-
-  // Keep preview and QR answer-key data synchronized
-  sessionStorage.setItem(
-    'finalExamData',
-    JSON.stringify(paper)
-  );
 
   renderExam();
 

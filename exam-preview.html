@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+  <script src="exam-session.js?v=20261226-storage"></script>
   <meta charset="UTF-8">
   <script src="exam-images.js?v=20261226-choices"></script>
   <title>Exam Print Preview | St. Patrick's School</title>
@@ -1969,8 +1970,7 @@
   function openPaper(source, preview = false) {
     const paper = toReviewPaper(source);
 
-    sessionStorage.setItem('examPaper', JSON.stringify(paper));
-    sessionStorage.setItem('finalExamData', JSON.stringify(paper));
+    window.SciMentraExamSession.write(paper);
 
     location.href = preview
       ? 'exam-preview.html'
@@ -2472,8 +2472,7 @@
 
           await store('readwrite', records => records.put(copy(exam)));
 
-          sessionStorage.setItem('examPaper', JSON.stringify(exam));
-          sessionStorage.setItem('finalExamData', JSON.stringify(exam));
+          window.SciMentraExamSession.write(exam);
 
           alert('Paper saved in this browser. Open My Papers in Exam Builder to synchronize it to your cloud account.');
         } catch (error) {
@@ -4793,7 +4792,7 @@ async function ensureAnswerKeyPaperId(examData) {
   // Browser storage is only a convenience: a successfully published QR
   // must not fail merely because sessionStorage is full or unavailable.
   try {
-    sessionStorage.setItem('finalExamData', JSON.stringify(examData));
+    window.SciMentraExamSession.write(examData);
   } catch (storageError) {
     console.warn('Answer key published; preview session could not be updated:', storageError);
   }
@@ -5298,11 +5297,11 @@ async function renderAnswerKeyPageFromUrl() {
 
 const schoolLogo1 = 'schoollogo1.png';
 const schoolLogo2 = 'schoollogo2.png';
-let exam = JSON.parse(sessionStorage.getItem('finalExamData') || '{}');
+let exam = window.SciMentraExamSession.read(true) || {};
 let useTableLayout = false;
 
 function persistPreviewExam() {
-  sessionStorage.setItem('finalExamData', JSON.stringify(exam));
+  window.SciMentraExamSession.write(exam);
 }
 
 function normalizeSchoolNames(input) {
