@@ -8,7 +8,7 @@
   }[ch]));
   const width = value => Math.min(100, Math.max(25, Number(value) || DEFAULT_WIDTH));
   const target = value => /^[A-Z]$/.test(String(value)) ? String(value) : 'whole';
-  const imageURL = value => /^(?:data:image\/(?:png|jpe?g|webp|gif);base64,|https?:\/\/)/i
+  const imageURL = value => /^(?:data:image\/(?:png|jpe?g|webp|gif|svg\+xml);base64,|https?:\/\/)/i
     .test(String(value || '')) ? String(value) : '';
 
   function entries(question = {}) {
