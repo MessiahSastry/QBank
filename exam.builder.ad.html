@@ -1171,7 +1171,7 @@ VISUAL QUESTION QUALITY
     return [{bankId:question.id || '',chapter:question.chapter || '',section:question.englishSection || '',area:question.subjectArea || '',topic:question.grammarTopic || '',format:question.writingFormat || '',readingKind:question.readingKind || '',exercise:question.exercise || ''}];
   }
   function toReviewPaper(source) {
-    const paper = copy(__scPaperWithoutLocalBadge(source));
+    const paper = copy(source);
 
     // Preserve chapter and OR metadata when a CBSE paper is saved in Exam Review.
     if (paper.subjects?.some(subject => Array.isArray(subject.rows))) {
@@ -1348,45 +1348,16 @@ async function __scLocalPapersDelete(id) {
   });
 }
 
-// Authentication is restored asynchronously on navigation. Keep the same
-// signed-in administrator requirement, but wait for Firebase instead of
-// treating its initial empty currentUser as a sign-out.
-function __scWaitForPaperUser(auth, timeoutMs = 15000) {
-  if (auth.currentUser) return Promise.resolve(auth.currentUser);
-  return new Promise(resolve => {
-    let finished = false;
-    let unsubscribe = () => {};
-    const finish = user => {
-      if (finished) return;
-      finished = true;
-      clearTimeout(timer);
-      unsubscribe();
-      resolve(user || null);
-    };
-    const timer = setTimeout(() => finish(auth.currentUser), timeoutMs);
-    unsubscribe = auth.onAuthStateChanged(user => {
-      if (user) finish(user);
-    }, () => finish(null));
-    if (finished) unsubscribe();
-  });
-}
-
-// The browser-backup badge is UI state, not part of an examination paper.
-function __scPaperWithoutLocalBadge(source) {
-  const {__scLocalOnly, ...paper} = source;
-  return paper;
-}
-
 async function store(mode, action) {
   const app = firebase.app();
-  const user = await __scWaitForPaperUser(app.auth());
+  const user = app.auth().currentUser;
   if (!user) throw new Error('Administrator sign-in required. Please sign in again.');
   const papers=app.firestore().collection('adminExamPapers').doc(user.uid).collection('papers');
   const cloud = {
     async getAll() {
       window.__scPapersWarning = '';
       const snapshot=await papers.get();
-      const saved=new Map(snapshot.docs.map(doc=>[doc.id,{...__scPaperWithoutLocalBadge(doc.data()),id:doc.id}]));
+      const saved=new Map(snapshot.docs.map(doc=>[doc.id,{...doc.data(),id:doc.id}]));
       let local=[];
       try { local=await __scLocalPapersGetAll(); }
       catch(err) { window.__scPapersWarning='Browser backup unavailable: '+err.message; }
@@ -1399,9 +1370,8 @@ async function store(mode, action) {
         const remoteTime=Date.parse(remote?.updatedAt || remote?.createdAt || '') || 0;
         if(!remote || localTime>remoteTime) {
           try{
-            const paper = __scPaperWithoutLocalBadge(item);
-            await papers.doc(id).set(JSON.parse(JSON.stringify(paper)));
-            saved.set(id,{...paper,id});
+            await papers.doc(id).set(JSON.parse(JSON.stringify(item)));
+            saved.set(id,{...item,id});
           }catch(error) {
             missed++;
             if (!remote || localTime>=remoteTime) saved.set(id,{...item,id,__scLocalOnly:true});
@@ -1413,9 +1383,8 @@ async function store(mode, action) {
     },
     async put(paper) {
       if(!paper?.id) throw new Error('Paper ID is missing.');
-      const clean = __scPaperWithoutLocalBadge(paper);
-      await papers.doc(String(paper.id)).set(JSON.parse(JSON.stringify(clean)));
-      try {await __scLocalPapersPut(clean);}
+      await papers.doc(String(paper.id)).set(JSON.parse(JSON.stringify(paper)));
+      try {await __scLocalPapersPut(paper);}
       catch(error){window.__scPapersWarning='Cloud saved, but browser backup failed: '+error.message;}
       return paper.id;
     },
@@ -2019,7 +1988,7 @@ tr, td, th {
   async function showMyPapers() {
   const existing=document.querySelector('dialog.sc-papers-modal');
   if(existing){if(!existing.open)existing.showModal();return;}
-  let papers=[],loading=true,error='',warning='',cloudPending=true;
+  let papers=[],loading=true,error='',warning='';
   const dialog=document.createElement('dialog');
   dialog.className='sc-papers-modal';
   dialog.style.cssText='width:min(760px,calc(100vw - 28px));max-height:min(88vh,820px);border:0;border-radius:18px;padding:0;overflow-y:auto;box-shadow:0 24px 70px rgba(15,40,70,.3);color:#19334b;';
@@ -2061,7 +2030,6 @@ tr, td, th {
     status.classList.toggle('sc-warn',!!(warning || error));
     status.textContent=loading?'Loading saved papers…':error || warning || `${papers.length} saved paper${papers.length===1?'':'s'}`;
     if(loading){list.innerHTML='<p>Retrieving your papers…</p>';return;}
-    if(cloudPending && !papers.length){list.innerHTML='<p class="sc-sub">Waiting for your cloud papers…</p>';return;}
     const term=input.value.trim().toLowerCase();
     const filtered=papers.map((paper,index)=>({paper,index})).filter(({paper})=>{
       const subjects=(paper.subjects || []).map(s=>typeof s==='string'?s:(s.subject||s.name||'')).join(' ');
@@ -2112,7 +2080,7 @@ tr, td, th {
         case 'blueprint': downloadReport(paper,false);break;
         case 'delete':
           if(!confirm(`Delete saved paper "${paper.examName||'Untitled Exam'}"? This cannot be undone.`))break;
-          if(paper.__scLocalOnly && (cloudPending || warning || error))throw new Error('Connect to the cloud before deleting this paper, to avoid it reappearing later.');
+          if(paper.__scLocalOnly && error)throw new Error('Connect to the cloud before deleting this paper, to avoid it reappearing later.');
           await store('readwrite',records=>records.delete(paper.id));
           papers=papers.filter(item=>item.id!==paper.id);
           warning=window.__scPapersWarning||'';
@@ -2138,18 +2106,12 @@ tr, td, th {
       if(dialog.isConnected)render();
     }
   }catch(err){localLoadError=err.message;}
-  // A slow request must not permanently hide its eventual cloud result.
-  // Keep the local papers usable and show a progress message after 12 seconds.
-  const slowTimer=setTimeout(()=>{
-    if(!cloudPending || !dialog.isConnected) return;
-    loading=false;
-    warning='Cloud retrieval is taking a little longer. Still checking your account…'+
-      (papers.length?' You can open browser backups below.':'');
-    render();
-  },12000);
-  const cloudResult=await cloudRequest;
-  clearTimeout(slowTimer);
-  cloudPending=false;
+  const cloudResult=await Promise.race([
+    cloudRequest,
+    new Promise(resolve=>setTimeout(()=>resolve({
+      ok:false,reason:new Error('Cloud retrieval took too long; try again when connected.')
+    }),12000))
+  ]);
   if(cloudResult.ok){
     papers=(cloudResult.value||[]).sort(sorting);
     warning=window.__scPapersWarning||localLoadError&&('Browser backup unavailable: '+localLoadError)||'';

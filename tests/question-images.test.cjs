@@ -123,7 +123,7 @@ test('unsafe sources are rejected and remote image attributes are escaped', () =
 test('all changed scripts parse and both pages load the shared image module', () => {
   for (const name of ['exam-review.html', 'exam-preview.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
-    assert.match(html, /<script src="exam-images\.js\?v=20261227-svg"><\/script>/);
+    assert.match(html, /<script src="exam-images\.js\?v=20261226-choices"><\/script>/);
     for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\s*>/gi)) {
       new vm.Script(match[1], { filename: name });
     }
